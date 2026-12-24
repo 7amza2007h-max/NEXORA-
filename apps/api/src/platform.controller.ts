@@ -6,7 +6,7 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import { diskStorage } from 'multer';
 import { extname, join } from 'path';
-import type { Prisma } from '@prisma/client';
+import { ContentStatus, type Prisma } from '@prisma/client';
 import { mkdirSync } from 'fs';
 import { randomUUID } from 'crypto';
 import { AuthGuard } from './auth.guard';
@@ -276,11 +276,11 @@ export class PlatformController {
 if (!(moderation === 'true' && canModerate)) {
   if (req.user.role === 'CREATOR') {
     where.OR = [
-      { status: 'PUBLISHED' },
-      { creatorId: req.user.sub }
-    ];
+  { status: ContentStatus.PUBLISHED },
+  { creatorId: req.user.sub }
+];
   } else {
-    where.status = 'PUBLISHED';
+    where.status = ContentStatus.PUBLISHED;
   }
 }
     return this.db.zomShort.findMany({
