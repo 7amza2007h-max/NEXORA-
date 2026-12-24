@@ -124,8 +124,10 @@ export class AuthService {
     url.searchParams.set('client_id', clientId);
     url.searchParams.set('response_type', 'code');
     url.searchParams.set('redirect_uri', redirectUri);
-    url.searchParams.set('scope', 'user:read');
-    url.searchParams.set('state', state);
+url.searchParams.set(
+  'scope',
+  'user:read channel:read events:subscribe'
+);    url.searchParams.set('state', state);
     url.searchParams.set('code_challenge', challenge);
     url.searchParams.set('code_challenge_method', 'S256');
     return url.toString();
