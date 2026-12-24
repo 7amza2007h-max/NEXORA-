@@ -39,10 +39,10 @@ export class AuthService {
   }
 
   private config(name: string): string {
-    const value = process.env[name];
-    if (!value) throw new BadRequestException(`${name} is not configured on the API server`);
-    return value;
-  }
+  const value = (process.env[name] ?? '').trim();
+  if (!value) throw new BadRequestException(`${name} is not configured on the API server`);
+  return value;
+}
 
   private async uniqueUsername(candidate: string, suffix: string) {
     const base = (candidate || 'gamer').toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 18) || 'gamer';
