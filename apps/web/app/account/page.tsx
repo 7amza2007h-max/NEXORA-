@@ -4,8 +4,7 @@ import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 
 const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api';
-const GOOGLE_CLIENT_ID = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || '';
-
+const GOOGLE_CLIENT_ID = (process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID ?? '').trim();
 export default function AccountPage() {
   const [mode,setMode]=useState<'login'|'register'>('register');
   const [username,setUsername]=useState(''); const [email,setEmail]=useState(''); const [password,setPassword]=useState('');
