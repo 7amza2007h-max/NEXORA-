@@ -3,7 +3,7 @@
 import type { FormEvent } from 'react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-type User = { id:string; username:string; email:string; role:string; profile?:any; creatorProfile?:any; levels?:any; permissions?:any[] };
+type User = { id:string; username:string; email:string; role:string; profile?:any; creatorProfile?:any; levels?:any; permissions?:any[]; adminPermissions?:any[]; connectedAccounts?:any[] };
 type Row = Record<string, any>;
 const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api';
 
@@ -14,6 +14,16 @@ const baseSections = [
   ['Gaming Market','▤'],['Game Radar','⌖'],['Voice Rooms','♫'],['Gamer Match','⚡'],
   ['Clip Battle','⚔'],['Stream Schedule','▣'],['Notifications','♧'],['Settings','⚙']
 ];
+const sectionModuleKeys:Record<string,string> = {
+  'Home':'home','My Profile':'my-profile','Streamers':'streamers','Live Now':'live-now',
+  'Zom Short':'zom-short','Games Library':'games-library','Find Squad':'find-squad',
+  'Messages':'messages','Tournaments':'tournaments','Challenges':'challenges',
+  'Communities':'communities','Watch Party':'watch-party','Talent Arena':'talent-arena',
+  'Gaming Market':'gaming-market','Game Radar':'game-radar','Voice Rooms':'voice-rooms',
+  'Gamer Match':'gamer-match','Clip Battle':'clip-battle','Stream Schedule':'stream-schedule',
+  'Notifications':'notifications','Settings':'settings','Creator Dashboard':'creator-studio',
+  'Admin Dashboard':'admin-dashboard'
+};
 const featureKinds:Record<string,string> = {
   'Challenges':'CHALLENGE','Watch Party':'WATCH_PARTY','Voice Rooms':'VOICE_ROOM',
   'Talent Arena':'TALENT_APPLICATION','Gaming Market':'MARKET_LISTING',
@@ -36,6 +46,7 @@ export default function Home() {
   const [user,setUser] = useState<User|null>(null);
   const [data,setData] = useState<any>(null);
   const [games,setGames] = useState<Row[]>([]);
+  const [modules,setModules] = useState<Row[]>([]);
   const [notice,setNotice] = useState('');
   const [form,setForm] = useState<any>({});
   const [uploadFile,setUploadFile] = useState<File|null>(null);
@@ -47,6 +58,7 @@ export default function Home() {
     setToken(t);
     if (t) request('/me',t).then(setUser).catch(() => { window.localStorage.removeItem('nexora_access_token'); setToken(''); });
     request('/games','').then(setGames).catch(() => {});
+    request('/modules',t).then(setModules).catch(() => {});
   }, []);
 
   const call = useCallback(async (path:string, method='GET', body?:any) => {
@@ -62,7 +74,8 @@ export default function Home() {
         case 'Home': result = await request('/health', token); break;
         case 'My Profile': result = await call('/me'); break;
         case 'Games Library': result = await request('/games',''); break;
-        case 'Streamers': case 'Live Now': result = await call('/streamers'); break;
+        case 'Streamers': result = await call('/streamers'); break;
+        case 'Live Now': result = await call('/live-now'); break;
         case 'Find Squad': result = await call('/squad-posts'); break;
         case 'Zom Short': result = await call('/zom-shorts'); break;
         case 'Tournaments': result = await call('/tournaments'); break;
@@ -71,14 +84,19 @@ export default function Home() {
         case 'Notifications': result = await call('/notifications'); break;
         case 'Game Radar': result = await call('/game-radar'); break;
         case 'Gamer Match': result = []; break;
-        case 'Admin Dashboard':
-          result = await Promise.all([
+        case 'Admin Dashboard': {
+          const settled = await Promise.allSettled([
             call('/admin/overview'),call('/admin/users'),call('/admin/tournaments/pending'),
-            call('/admin/zom-shorts/pending'),call('/admin/audit-logs')
-          ]); break;
+            call('/admin/zom-shorts/pending'),call('/admin/audit-logs'),call('/admin/modules'),call('/admin/staff'),call('/creator-applications'),call('/admin/communities/recent')
+          ]);
+          result = settled.map(x => x.status === 'fulfilled' ? x.value : []);
+          if (Array.isArray(result[5]) && result[5].length) setModules(result[5]);
+          break;
+        }
         case 'Creator Dashboard': result = await call('/creator/overview'); break;
         default:
-          if (featureKinds[active]) result = await call(`/feature-items/${featureKinds[active]}`);
+          if (active.startsWith('custom:')) result = null;
+          else if (featureKinds[active]) result = await call(`/feature-items/${featureKinds[active]}`);
           else result = { message:'This workspace is ready for the next feature module.' };
           break;
       }
@@ -89,11 +107,32 @@ export default function Home() {
   useEffect(() => { load(); },[load]);
 
   const sections = useMemo(() => {
-    const extra:string[][] = [];
-    if (user && ['OWNER','ADMIN'].includes(user.role)) extra.push(['Admin Dashboard','▣']);
-    if (user && user.role === 'CREATOR') extra.push(['Creator Dashboard','◫']);
-    return [...baseSections.slice(0,19),...extra,...baseSections.slice(19)];
-  },[user]);
+    const role = user?.role || 'GUEST';
+    const filtered = baseSections.filter(([name]) => {
+      const key = sectionModuleKeys[name];
+      const config = modules.find((m:any) => m.key === key);
+      if (role === 'OWNER' || !config) return true;
+      return config.enabled && config.visible && String(config.allowedRoles || 'GUEST,USER,CREATOR,ADMIN,OWNER').split(',').includes(role);
+    }).map(([name,icon], index) => {
+      const config = modules.find((m:any) => m.key === sectionModuleKeys[name]);
+      return { name, icon, label: config?.name || name, order: Number.isFinite(config?.sortOrder) ? config.sortOrder : index };
+    }).sort((a,b)=>a.order-b.order);
+    const extra:any[] = [];
+    if (user && ['OWNER','ADMIN'].includes(user.role)) {
+      const config = modules.find((m:any) => m.key === 'admin-dashboard');
+      if (role === 'OWNER' || !config || (config.enabled && config.visible && String(config.allowedRoles).split(',').includes(role)))
+        extra.push({name:'Admin Dashboard',icon:'▣',label:config?.name||'Admin Dashboard',order:1000});
+    }
+    if (user && user.role === 'CREATOR' && user.creatorProfile?.status === 'ACTIVE') {
+      const config = modules.find((m:any) => m.key === 'creator-studio');
+      if (!config || (config.enabled && config.visible && String(config.allowedRoles).split(',').includes(role)))
+        extra.push({name:'Creator Dashboard',icon:'◫',label:config?.name||'Creator Dashboard',order:1001});
+    }
+    const custom = modules.filter((m:any)=>m.isCustom &&
+      (role === 'OWNER' || (m.enabled && m.visible && String(m.allowedRoles||'').split(',').includes(role))))
+      .map((m:any)=>({name:`custom:${m.key}`,icon:m.icon||'✧',label:m.name,order:m.sortOrder}));
+    return [...filtered,...extra,...custom].sort((a,b)=>a.order-b.order);
+  },[user,modules]);
 
   function update(key:string,value:any) { setForm((old:any)=>({...old,[key]:value})); }
   async function searchUsers(q:string) {
@@ -103,6 +142,14 @@ export default function Home() {
   async function searchMatches(gameId:string, region:string) {
     try { setData(await call(`/gamer-match?gameId=${encodeURIComponent(gameId)}&region=${encodeURIComponent(region)}`)); }
     catch(e:any) { setNotice(e.message || 'Match search failed'); setData([]); }
+  }
+  async function startKickLink() {
+    setNotice('');
+    try {
+      const result = await call('/auth/kick/link/start','POST',{});
+      if (!result?.url) throw new Error('Kick authorization URL was not returned');
+      window.location.href = result.url;
+    } catch(e:any) { setNotice(e.message || 'Could not start Kick linking'); }
   }
   async function action(path:string, method='POST', body?:any, success='Saved successfully') {
     setNotice('');
@@ -130,16 +177,17 @@ export default function Home() {
     window.localStorage.removeItem('nexora_access_token'); setToken(''); setUser(null); setData(null); setActive('Home');
   }
 
-  const heading = active === 'Home' ? 'Welcome to NEXORA' : active;
+  const customModule = active.startsWith('custom:') ? modules.find((m:any)=>m.key===active.slice(7)) : null;
+  const heading = active === 'Home' ? 'Welcome to NEXORA' : active === 'Admin Dashboard' && user?.role === 'OWNER' ? 'Owner Control Center' : (customModule?.name || active);
   const isAdmin = !!user && ['OWNER','ADMIN'].includes(user.role);
-  const isCreator = !!user && user.role === 'CREATOR';
-  const canUploadShort = !!user && ['CREATOR','ADMIN','OWNER'].includes(user.role);
+  const isCreator = !!user && user.role === 'CREATOR' && user.creatorProfile?.status === 'ACTIVE';
+  const canUploadShort = !!user && (['ADMIN','OWNER'].includes(user.role) || (user.role === 'CREATOR' && user.creatorProfile?.status === 'ACTIVE'));
 
   return <main className="shell">
     <aside className="sidebar">
       <a href="/" className="brand"><div className="brand-mark"><img src="/nexora-emblem.png" alt="NEXORA emblem"/></div><div><b>NEXORA</b><small>GAMING HUB</small></div></a>
       <div className="nav-label">PLATFORM</div>
-      <nav>{sections.map(([name,icon])=><button key={name} onClick={()=>{setActive(name);setForm({});}} className={active===name?'nav active':'nav'}><span>{icon}</span>{name}</button>)}</nav>
+      <nav>{sections.map(({name,icon,label}:any)=><button key={name} onClick={()=>{setActive(name);setForm({});}} className={active===name?'nav active':'nav'}><span>{icon}</span>{label}</button>)}</nav>
       <div className="side-foot"><span className="pulse"/> {user ? `${user.username} · ${user.role}` : 'Guest mode'} </div>
     </aside>
     <section className="content">
@@ -156,7 +204,7 @@ export default function Home() {
       {active==='Home' && <HomePanel user={user} apiState={data?.status || 'Checking'} onOpen={setActive}/>}
        {active==='My Profile' && <ProfilePanel user={user} data={data} games={games} gameForm={gameForm} setGameForm={setGameForm} form={form} update={update} onSave={()=>action('/me/profile','PATCH',form,'Profile updated')} onAddGame={()=>action('/me/games','POST',gameForm,'Game profile saved')} onApplyCreator={()=>{window.location.href='/creator'}}/>}
       {active==='Games Library' && <GamesPanel games={games}/>}
-      {(active==='Streamers'||active==='Live Now') && <StreamersPanel rows={Array.isArray(data)?data:[]} canFollow={!!user} onFollow={(id:string)=>action(`/follows/${id}`,'POST',undefined,'Streamer followed')}/>}
+      {(active==='Streamers'||active==='Live Now') && <StreamersPanel rows={Array.isArray(data)?data:[]} liveOnly={active==='Live Now'} canFollow={!!user} onFollow={(id:string)=>action(`/follows/${id}`,'POST',undefined,'Streamer followed')}/>}
       {active==='Find Squad' && <SquadPanel rows={Array.isArray(data)?data:[]} games={games} form={form} update={update} onCreate={()=>action('/squad-posts','POST',form,'Squad post created')}/>}
       {active==='Zom Short' && <ShortsPanel rows={Array.isArray(data)?data:[]} canUpload={canUploadShort} games={games} form={form} update={update} file={uploadFile} setFile={setUploadFile} onSubmit={uploadAndCreateShort} onLike={(id:string)=>action(`/zom-shorts/${id}/like`,'POST',undefined,'Like updated')}/>}
       {active==='Tournaments' && <TournamentsPanel rows={Array.isArray(data)?data:[]} games={games} form={form} update={update} canCreate={isAdmin || (!!user && user.role==='CREATOR' && !!user.permissions?.some((p:any)=>p.permission==='create_tournament'))} canJoin={!!user} onCreate={()=>action('/tournaments','POST',form,'Tournament submitted')} onJoin={(id:string)=>action(`/tournaments/${id}/teams`,'POST',{name:form.teamName || `${user?.username || 'My'} Team`},'Team registered')}/>}
@@ -164,7 +212,7 @@ export default function Home() {
       {active==='Messages' && <MessagesPanel rows={Array.isArray(data)?data:[]} form={form} update={update} searchResults={searchResults} onSearch={searchUsers} onSend={()=>action('/messages','POST',form,'Message sent')}/>}
       {active==='Notifications' && <NotificationsPanel rows={Array.isArray(data)?data:[]} onRead={(id:string)=>action(`/notifications/${id}/read`,'PATCH',{},'Notification marked read')}/>}
        {active==='Creator Dashboard' && isCreator && <CreatorPanel data={data} form={form} update={update} onGo={setActive} onSaveStream={()=>action('/creator/streams','POST',form,'Stream link saved')} onToggleLive={(id:string,isLive:boolean)=>action(`/creator/streams/${id}`,'PATCH',{isLive},'Stream status updated')}/>}
-      {active==='Admin Dashboard' && isAdmin && <AdminPanel data={data} token={token} ownerMode={user?.role==='OWNER'} onReload={load} onNotice={setNotice}/>}
+      {active==='Admin Dashboard' && isAdmin && <AdminPanel data={data} token={token} ownerMode={user?.role==='OWNER'} adminPermissions={user?.adminPermissions||[]} onReload={load} onNotice={setNotice}/>}
       {featureKinds[active] && <FeaturePanel name={active} kind={featureKinds[active]} rows={Array.isArray(data)?data:[]} games={games} form={form} update={update} loggedIn={!!user} canCreate={!!user && (
         ['Watch Party','Voice Rooms','Talent Arena','Gaming Market'].includes(active) ||
         (active==='Challenges' && (isAdmin || (user.role==='CREATOR' && !!user.permissions?.some((p:any)=>p.permission==='create_challenges')))) ||
@@ -172,13 +220,23 @@ export default function Home() {
       )} onCreate={()=>action(`/feature-items/${featureKinds[active]}`,'POST',form,`${active} item created`)} onJoin={(id:string)=>action(`/feature-items/${id}/join`,'POST',{},'Joined successfully')}/>}
       {active==='Game Radar' && <GameRadarPanel rows={Array.isArray(data)?data:[]}/>}
       {active==='Gamer Match' && <GamerMatchPanel rows={Array.isArray(data)?data:[]} games={games} onSearch={searchMatches}/>}
-      {active==='Settings' && <FuturePanel name="Settings"/>}
+      {active==='Settings' && <AccountSettingsPanel user={user} onLinkKick={startKickLink}/ >}
+      {customModule && <CustomModulePanel module={customModule}/>}
       {notice && <div className="notice bottom-notice">{notice}</div>}
-      <footer><span>© 2026 NEXORA Gaming Hub</span><span>NEXORA GAMING NETWORK · v0.7.0</span></footer>
+      <footer><span>© 2026 NEXORA Gaming Hub</span><span>NEXORA GAMING NETWORK · v0.8.0</span></footer>
     </section>
   </main>;
 }
 
+function CustomModulePanel({module}:any) {
+  return <><PanelTitle eyebrow="NEXORA CUSTOM SECTION" title={module.name} desc={module.description||'A custom section configured by the platform Owner.'}/>
+    <div className="form-card"><div className="card-icon">{module.icon||'✧'}</div>
+      <h3>{module.name}</h3>
+      <p>{module.description||'This section has been added by the platform Owner.'}</p>
+      {module.externalUrl&&<a className="primary" href={module.externalUrl} target="_blank" rel="noopener noreferrer">Open related page ↗</a>}
+    </div>
+  </>;
+}
 function PanelTitle({eyebrow,title,desc}:{eyebrow:string,title:string,desc?:string}) {
   return <div className="panel-title"><div><span className="eyebrow">{eyebrow}</span><h2>{title}</h2>{desc&&<p>{desc}</p>}</div></div>;
 }
@@ -218,10 +276,10 @@ function ProfilePanel({user,data,games,gameForm,setGameForm,form,update,onSave,o
 function GamesPanel({games}:any) {
   return <><PanelTitle eyebrow="GAME LIBRARY" title="Games Library" desc="The launch catalog for your gaming identity and squad matching."/><div className="list-grid">{games.map((g:any)=><div className="data-card" key={g.id}><div className="card-icon">🎮</div><h3>{g.name}</h3><small>{g.slug}</small></div>)}</div></>;
 }
-function StreamersPanel({rows,onFollow,canFollow}:any) {
-  return <><PanelTitle eyebrow="CREATOR DISCOVERY" title="Streamers" desc="Follow creators and open their connected streaming destinations."/>
-    {!rows.length&&<Empty>No active creator profiles yet. Activate a demo creator from the Admin Dashboard.</Empty>}
-    <div className="list-grid">{rows.map((r:any)=><div className="data-card" key={r.id}><div className="avatar small-avatar">{r.username.slice(0,1).toUpperCase()}</div><h3>{r.creatorProfile?.displayName||r.username}</h3><p>@{r.username}</p><small>{r._count?.followers||0} followers</small>{canFollow?<button className="ghost full" onClick={()=>onFollow(r.id)}>Follow</button>:<a className="live-link" href="/account">Log in to follow</a>}{r.streams?.filter((s:any)=>s.isLive).map((s:any)=><a className="live-link" href={s.streamUrl} target="_blank" key={s.id}>● LIVE · {s.title}</a>)}</div>)}</div>
+function StreamersPanel({rows,onFollow,canFollow,liveOnly}:any) {
+  return <><PanelTitle eyebrow={liveOnly?'LIVE CREATOR CHANNELS':'CREATOR DISCOVERY'} title={liveOnly?'Live Now':'Streamers'} desc={liveOnly?'Creators who currently marked one of their connected channel links as live.':'Follow approved creators and open their streaming destinations.'}/>
+    {!rows.length&&<Empty>{liveOnly?'No approved creators have marked a stream live right now.':'No active creator profiles yet.'}</Empty>}
+    <div className="list-grid">{rows.map((r:any)=><div className="data-card" key={r.id}><div className="avatar small-avatar">{r.username.slice(0,1).toUpperCase()}</div><h3>{r.creatorProfile?.displayName||r.username}</h3><p>@{r.username}</p><small>{r._count?.followers||0} followers</small>{canFollow?<button className="ghost full" onClick={()=>onFollow(r.id)}>Follow</button>:<a className="live-link" href="/account">Log in to follow</a>}{r.streams?.filter((s:any)=>!liveOnly||s.isLive).map((s:any)=><a className="live-link" href={s.streamUrl} target="_blank" rel="noreferrer" key={s.id}>● LIVE · {s.title}</a>)}</div>)}</div>
   </>;
 }
 function SquadPanel({rows,games,form,update,onCreate}:any) {
@@ -289,31 +347,143 @@ function CreatorPanel({data,form,update,onGo,onSaveStream,onToggleLive}:any) {
     <div className="admin-section"><h3>My tournaments</h3>{(data?.ownTournaments||[]).map((x:any)=><div className="review-row" key={x.id}><b>{x.title}</b><span>{x.game?.name}</span><span className="status">{x.status}</span></div>)}{!data?.ownTournaments?.length&&<Empty>No tournaments created yet.</Empty>}</div>
   </>;
 }
-function AdminPanel({data,token,ownerMode,onReload,onNotice}:any) {
-  const [role,setRole]=useState('USER'); const [permission,setPermission]=useState('create_tournament');
+function AdminPanel({data,token,ownerMode,adminPermissions,onReload,onNotice}:any) {
+  const [role,setRole]=useState('USER');
+  const [permission,setPermission]=useState('create_tournament');
+  const [staffPermission,setStaffPermission]=useState('users.view');
   const [users,setUsers]=useState<any[]>([]);
   const [shorts,setShorts]=useState<any[]>([]);
   const [tournaments,setTournaments]=useState<any[]>([]);
   const [logs,setLogs]=useState<any[]>([]);
+  const [modules,setModules]=useState<any[]>([]);
+  const [staff,setStaff]=useState<any[]>([]);
+  const [applications,setApplications]=useState<any[]>([]);
+  const [communityPosts,setCommunityPosts]=useState<any[]>([]);
+  const [broadcastTitle,setBroadcastTitle]=useState('');
+  const [broadcastBody,setBroadcastBody]=useState('');
+  const [broadcastTarget,setBroadcastTarget]=useState('ALL');
+  const [newSectionName,setNewSectionName]=useState('');
+  const [newSectionKey,setNewSectionKey]=useState('');
+  const [newSectionDescription,setNewSectionDescription]=useState('');
+  const [newSectionUrl,setNewSectionUrl]=useState('');
+  const perms = ['users.view','users.suspend','creator_applications.review','tournaments.review','clips.review','communities.moderate','audit.view','notifications.send','streams.review'];
+  const can=(p:string)=>ownerMode || adminPermissions.includes(p);
+
   useEffect(()=>{
     if(!Array.isArray(data)) return;
     setUsers(data[1]||[]); setTournaments(data[2]||[]); setShorts(data[3]||[]); setLogs(data[4]||[]);
+    setModules(data[5]||[]); setStaff(data[6]||[]); setApplications(data[7]||[]); setCommunityPosts(data[8]||[]);
   },[data]);
+
   async function run(path:string,method='POST',body?:any) {
     try {
-      const headers:any={Authorization:`Bearer ${token}`}; if(body) headers['Content-Type']='application/json';
-      const r=await fetch(`${API}${path}`,{method,headers,body:body?JSON.stringify(body):undefined});
+      const headers:any={Authorization:`Bearer ${token}`};
+      if(body!==undefined) headers['Content-Type']='application/json';
+      const r=await fetch(`${API}${path}`,{method,headers,body:body!==undefined?JSON.stringify(body):undefined});
       const d=await r.json().catch(()=>({}));
-      if(!r.ok) throw new Error(d.message||'Action failed');
+      if(!r.ok) throw new Error(Array.isArray(d.message)?d.message.join(', '):(d.message||'Action failed'));
       onNotice('Admin action completed.'); await onReload();
     } catch(e:any){onNotice(e.message||'Admin action failed');}
   }
-  return <><PanelTitle eyebrow="OWNER & ADMIN CONTROL" title="Admin Dashboard" desc="Manage users, creators, moderation queues and audit history. Backend permissions are enforced per action."/>
+  function modulePatch(m:any, field:string, value:any) {
+    return run(`/admin/modules/${m.key}`,'PATCH',{[field]:value});
+  }
+  function toggleModuleRole(m:any, roleName:string) {
+    const current=String(m.allowedRoles||'GUEST,USER,CREATOR,ADMIN,OWNER').split(',').filter(Boolean);
+    const next=current.includes(roleName)?current.filter((x:string)=>x!==roleName):[...current,roleName];
+    return modulePatch(m,'allowedRoles',next);
+  }
+
+  return <>
+    <PanelTitle eyebrow="OWNER & ADMIN CONTROL" title={ownerMode?'Owner Control Center':'Admin Dashboard'} desc="Control the platform, creators, sections, permissions and moderation. Server-side authorization is enforced for sensitive actions."/>
     <div className="stats-grid">{Object.entries(data?.[0]||{}).map(([k,v])=><Stat label={k.replace(/[A-Z]/g,' $&')} value={v as any} key={k}/>)}</div>
-    <div className="admin-section"><h3>Users and roles</h3><div className="table-wrap"><table><thead><tr><th>User</th><th>Email</th><th>Role</th><th>Creator actions</th></tr></thead><tbody>{users.map(u=><tr key={u.id}><td>@{u.username}</td><td>{u.email}</td><td><span className="status">{u.role}</span>{u.creatorProfile?.status==='PENDING'&&<small className="muted">Creator application pending</small>}</td><td>{ownerMode ? <div className="inline-actions"> {u.role!=='OWNER'&&<button className="ghost" onClick={()=>run(`/admin/creators/${u.id}/activate`)}>Activate creator</button>}<select value={role} onChange={e=>setRole(e.target.value)}><option>USER</option><option>ADMIN</option><option>CREATOR</option></select><button className="ghost" onClick={()=>run(`/admin/users/${u.id}/role`,'PATCH',{role})}>Set role</button><select value={permission} onChange={e=>setPermission(e.target.value)}><option value="create_tournament">create_tournament</option><option value="manage_clips">manage_clips</option><option value="manage_community">manage_community</option><option value="create_challenges">create_challenges</option><option value="feature_clips">feature_clips</option><option value="creator_dashboard">creator_dashboard</option></select><button className="primary compact" onClick={()=>run(`/admin/creators/${u.id}/permissions`,'POST',{permission})}>Grant</button>{(u.permissions||[]).map((p:any)=><button className="ghost compact" key={p.id} onClick={()=>run(`/admin/creators/${u.id}/permissions/${p.permission}`,'DELETE')}>Revoke {p.permission}</button>)}</div> : <small className="muted">Owner permission required for role changes and creator grants.</small>}</td></tr>)}</tbody></table></div></div>
-    <div className="admin-section"><h3>Pending tournament review</h3>{tournaments.map(t=><div className="review-row" key={t.id}><div><b>{t.title}</b><small>{t.game?.name} · @{t.organizer?.username}</small></div><button className="primary compact" onClick={()=>run(`/tournaments/${t.id}/review`,'PATCH',{decision:'APPROVE'})}>Approve</button><button className="ghost compact" onClick={()=>run(`/tournaments/${t.id}/review`,'PATCH',{decision:'REJECT'})}>Reject</button></div>)}{!tournaments.length&&<Empty>No tournaments awaiting review.</Empty>}</div>
-    <div className="admin-section"><h3>Pending Zom Short moderation</h3>{shorts.map(s=><div className="review-row" key={s.id}><div><b>{s.title}</b><small>@{s.creator?.username}</small></div><button className="primary compact" onClick={()=>run(`/zom-shorts/${s.id}/review`,'PATCH',{decision:'APPROVE'})}>Approve</button><button className="ghost compact" onClick={()=>run(`/zom-shorts/${s.id}/review`,'PATCH',{decision:'REJECT'})}>Reject</button></div>)}{!shorts.length&&<Empty>No clips awaiting review.</Empty>}</div>
-    <div className="admin-section"><h3>Recent audit log</h3>{logs.slice(0,12).map(l=><div className="log-row" key={l.id}><b>{l.action}</b><span>{l.targetType} · {l.targetId}</span><small>@{l.actor?.username} · {new Date(l.createdAt).toLocaleString()}</small></div>)}</div>
+
+    {ownerMode&&<div className="admin-section">
+      <h3>Section Manager · إدارة أقسام المنصة</h3>
+      <p className="muted">تحكم بتشغيل الأقسام وظهورها والأدوار المسموح لها. إيقاف القسم لا يحذف بياناته.</p>
+      <div className="form-card">
+        <h3>Add a custom section</h3>
+        <div className="form-grid">
+          <label>Section name<input value={newSectionName} onChange={e=>setNewSectionName(e.target.value)} maxLength={60} placeholder="Gaming News"/></label>
+          <label>Section key<input value={newSectionKey} onChange={e=>setNewSectionKey(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g,''))} maxLength={48} placeholder="gaming-news"/></label>
+          <label>External HTTPS URL (optional)<input value={newSectionUrl} onChange={e=>setNewSectionUrl(e.target.value)} placeholder="https://example.com"/></label>
+          <label>Description<textarea value={newSectionDescription} onChange={e=>setNewSectionDescription(e.target.value)} maxLength={1200} placeholder="Describe what this section is for"/></label>
+        </div>
+        <button className="primary" disabled={!newSectionName.trim()} onClick={()=>run('/admin/modules','POST',{
+          name:newSectionName.trim(),key:newSectionKey.trim()||undefined,
+          description:newSectionDescription,externalUrl:newSectionUrl.trim()||undefined
+        })}>Add section</button>
+      </div>
+      {modules.map(m=><div className="review-row" key={m.key} style={{alignItems:'flex-start'}}>
+        <div style={{minWidth:170}}><input aria-label="Section display name" style={{width:150}} defaultValue={m.name} onBlur={e=>{const value=e.currentTarget.value.trim();if(value&&value!==m.name)modulePatch(m,'name',value)}}/><small>{m.key}</small></div>
+        <div style={{display:'flex',flexWrap:'wrap',gap:9,alignItems:'center'}}>
+          <label className="check-line"><input type="checkbox" checked={!!m.enabled} onChange={e=>modulePatch(m,'enabled',e.target.checked)}/> Enabled</label>
+          <label className="check-line"><input type="checkbox" checked={!!m.visible} onChange={e=>modulePatch(m,'visible',e.target.checked)}/> Visible</label>
+          <label className="muted">Order <input style={{width:64}} type="number" min="0" max="500" defaultValue={m.sortOrder} onBlur={e=>{const n=Number(e.currentTarget.value);if(n!==m.sortOrder)modulePatch(m,'sortOrder',n)}}/></label>
+          {m.isCustom&&<button className="ghost compact" onClick={()=>run(`/admin/modules/${m.key}`,'DELETE')}>Delete custom section</button>}
+        </div>
+        <div style={{display:'flex',gap:7,flexWrap:'wrap',maxWidth:460}}>
+          {['GUEST','USER','CREATOR','ADMIN','OWNER'].map(r=><label className="check-line" key={r}><input type="checkbox" checked={String(m.allowedRoles||'').split(',').includes(r)} onChange={()=>toggleModuleRole(m,r)}/>{r}</label>)}
+        </div>
+      </div>)}
+      {!modules.length&&<Empty>Module settings will appear after the API database has been updated.</Empty>}
+    </div>}
+
+    {ownerMode&&<div className="admin-section">
+      <h3>Owner · Admin permission control</h3>
+      <p className="muted">امنح كل مدير الصلاحيات اللازمة فقط. سحب الصلاحية يوقف الوصول من الخادم مباشرة.</p>
+      {staff.map(a=><div className="review-row" key={a.id} style={{alignItems:'flex-start'}}>
+        <div style={{minWidth:150}}><b>@{a.username}</b><small>{a.email}</small>
+          <div className="permission-tags">{(a.adminPermissions||[]).map((x:any)=><span className="status" key={x.id||x.permission}>{x.permission}</span>)}</div>
+        </div>
+        <div className="inline-actions">
+          <select value={staffPermission} onChange={e=>setStaffPermission(e.target.value)}>{perms.map(p=><option key={p}>{p}</option>)}</select>
+          <button className="primary compact" onClick={()=>run(`/admin/staff/${a.id}/permissions`,'POST',{permission:staffPermission})}>Grant</button>
+          {(a.adminPermissions||[]).map((x:any)=><button className="ghost compact" key={x.id||x.permission} onClick={()=>run(`/admin/staff/${a.id}/permissions/${x.permission}/revoke`,'POST')}>Revoke {x.permission}</button>)}
+        </div>
+      </div>)}
+      {!staff.length&&<Empty>لا يوجد Admins حالياً. أنشئ مديراً من قسم المستخدمين أولاً.</Empty>}
+    </div>}
+
+    <div className="admin-section"><h3>Users and roles</h3>
+      {can('users.view')?<div className="table-wrap"><table><thead><tr><th>User</th><th>Email</th><th>Role</th><th>Creator actions</th></tr></thead><tbody>{users.map(u=><tr key={u.id}>
+        <td>@{u.username}</td><td>{u.email}</td><td><span className="status">{u.role}</span><small className="muted">{u.isActive?'Active':'Suspended'}</small>{u.creatorProfile?.status==='PENDING'&&<small className="muted">Creator application pending</small>}</td>
+        <td>{ownerMode ? <div className="inline-actions">{u.role!=='OWNER'&&<><select value={role} onChange={e=>setRole(e.target.value)}><option>USER</option><option>ADMIN</option><option>CREATOR</option></select><button className="ghost" onClick={()=>run(`/admin/users/${u.id}/role`,'PATCH',{role})}>Set role</button></>}{can('users.suspend')&&u.role!=='OWNER'&&<button className="ghost compact" onClick={()=>run(`/admin/users/${u.id}/status`,'PATCH',{isActive:!u.isActive})}>{u.isActive?'Suspend':'Reactivate'}</button>}{u.role==='CREATOR'&&<><button className="ghost compact" onClick={()=>run(`/admin/creators/${u.id}/status`,'PATCH',{status:u.creatorProfile?.status==='ACTIVE'?'SUSPENDED':'ACTIVE'})}>{u.creatorProfile?.status==='ACTIVE'?'Suspend Creator':'Reactivate Creator'}</button><button className="ghost compact" onClick={()=>run(`/admin/creators/${u.id}/status`,'PATCH',{status:'REVOKED'})}>Revoke approval</button><select value={permission} onChange={e=>setPermission(e.target.value)}><option value="create_tournament">create_tournament</option><option value="manage_clips">manage_clips</option><option value="manage_community">manage_community</option><option value="create_challenges">create_challenges</option><option value="feature_clips">feature_clips</option><option value="creator_dashboard">creator_dashboard</option></select><button className="primary compact" onClick={()=>run(`/admin/creators/${u.id}/permissions`,'POST',{permission})}>Grant</button>{(u.permissions||[]).map((p:any)=><button className="ghost compact" key={p.id} onClick={()=>run(`/admin/creators/${u.id}/permissions/${p.permission}`,'DELETE')}>Revoke {p.permission}</button>)}</>}</div> : <small className="muted">Read-only. Owner manages roles and Creator permissions.</small>}</td>
+      </tr>)}</tbody></table></div>:<div className="notice">Your Admin account needs the users.view permission to view user management.</div>}
+    </div>
+
+    <div className="admin-section"><h3>Streamer applications</h3>
+      {can('creator_applications.review')?applications.map(a=><div className="review-row" key={a.id}><div><b>{a.channelName} · @{a.user?.username}</b><small>{a.platform} · <a href={a.channelUrl} target="_blank" rel="noreferrer">Open channel ↗</a></small><p>{a.description}</p><input id={`creator-reason-${a.id}`} placeholder="Rejection reason (required for reject)"/></div><button className="primary compact" onClick={()=>run(`/creator-applications/${a.id}`,'PATCH',{status:'APPROVED'})}>Approve</button><button className="ghost compact" onClick={()=>run(`/creator-applications/${a.id}`,'PATCH',{status:'REJECTED',reason:(document.getElementById(`creator-reason-${a.id}`) as HTMLInputElement)?.value||''})}>Reject</button></div>):<div className="notice">Creator application review permission is required.</div>}
+      {can('creator_applications.review')&&!applications.length&&<Empty>No pending streamer applications.</Empty>}
+    </div>
+
+    <div className="admin-section"><h3>Pending tournament review</h3>
+      {can('tournaments.review')?tournaments.map(t=><div className="review-row" key={t.id}><div><b>{t.title}</b><small>{t.game?.name} · @{t.organizer?.username}</small></div><button className="primary compact" onClick={()=>run(`/tournaments/${t.id}/review`,'PATCH',{decision:'APPROVE'})}>Approve</button><button className="ghost compact" onClick={()=>run(`/tournaments/${t.id}/review`,'PATCH',{decision:'REJECT'})}>Reject</button></div>):<div className="notice">Tournament review permission is required.</div>}
+      {can('tournaments.review')&&!tournaments.length&&<Empty>No tournaments awaiting review.</Empty>}
+    </div>
+
+    <div className="admin-section"><h3>Pending Zom Short moderation</h3>
+      {can('clips.review')?shorts.map(s=><div className="review-row" key={s.id}><div><b>{s.title}</b><small>@{s.creator?.username}</small></div><button className="primary compact" onClick={()=>run(`/zom-shorts/${s.id}/review`,'PATCH',{decision:'APPROVE'})}>Approve</button><button className="ghost compact" onClick={()=>run(`/zom-shorts/${s.id}/review`,'PATCH',{decision:'REJECT'})}>Reject</button></div>):<div className="notice">Clip moderation permission is required.</div>}
+      {can('clips.review')&&!shorts.length&&<Empty>No clips awaiting review.</Empty>}
+    </div>
+
+    <div className="admin-section"><h3>Community moderation</h3>
+      {can('communities.moderate')?communityPosts.map(post=><div className="review-row" key={post.id}><div><b>{post.community?.name} · @{post.author?.username}</b><small>{post.body}</small></div><button className="ghost compact" onClick={()=>run(`/admin/communities/posts/${post.id}`,'DELETE')}>Remove post</button></div>):<div className="notice">Community moderation permission is required.</div>}
+      {can('communities.moderate')&&!communityPosts.length&&<Empty>No recent community posts.</Empty>}
+    </div>
+
+    <div className="admin-section"><h3>Platform notification broadcast</h3>
+      {can('notifications.send')?<div className="form-grid">
+        <label>Target<select value={broadcastTarget} onChange={e=>setBroadcastTarget(e.target.value)}><option value="ALL">All active users</option><option value="CREATORS">Creators only</option><option value="USERS">Gamers only</option></select></label>
+        <label>Title<input value={broadcastTitle} onChange={e=>setBroadcastTitle(e.target.value)} maxLength={120} placeholder="Notification title"/></label>
+        <label style={{gridColumn:'1 / -1'}}>Message<textarea value={broadcastBody} onChange={e=>setBroadcastBody(e.target.value)} maxLength={1000} placeholder="Write your announcement"/></label>
+        <button className="primary" onClick={()=>run('/admin/notifications/broadcast','POST',{title:broadcastTitle,body:broadcastBody,target:broadcastTarget})}>Send notification</button>
+      </div>:<div className="notice">Notification broadcast permission is required.</div>}
+    </div>
+
+    <div className="admin-section"><h3>Recent audit log</h3>
+      {can('audit.view')?logs.slice(0,12).map(l=><div className="log-row" key={l.id}><b>{l.action}</b><span>{l.targetType} · {l.targetId}</span><small>@{l.actor?.username} · {new Date(l.createdAt).toLocaleString()}</small></div>):<div className="notice">Audit log permission is required.</div>}
+    </div>
   </>;
 }
 function FeaturePanel({name,kind,rows,games,form,update,canCreate,loggedIn,onCreate,onJoin}:any) {
@@ -341,6 +511,23 @@ function FeaturePanel({name,kind,rows,games,form,update,canCreate,loggedIn,onCre
     {name==='Gaming Market'&&<div className="notice">Listings are informational only. No checkout, payments or seller verification are active.</div>}
     <div className="list-grid">{rows.map((r:any)=><div className="data-card" key={r.id}><span className="status">{r.status}</span><h3>{r.title}</h3><p>{r.description}</p><small>By @{r.creator?.username} · {r.game?.name||name} · {r._count?.members||0} participants</small>{r.url&&<a className="live-link" href={r.url} target="_blank">Open link ↗</a>}{loggedIn&&<button className="ghost full" onClick={()=>onJoin(r.id)}>Join / Participate</button>}</div>)}</div>
     {!rows.length&&<Empty>No {name.toLowerCase()} items yet. Create the first one.</Empty>}
+  </>;
+}
+function AccountSettingsPanel({user,onLinkKick}:any) {
+  const linked = user?.connectedAccounts || [];
+  const kick = linked.find((x:any)=>x.provider==='KICK');
+  const google = linked.find((x:any)=>x.provider==='GOOGLE');
+  return <><PanelTitle eyebrow="ACCOUNT & SECURITY" title="Settings" desc="Review your NEXORA account and connected sign-in providers."/>
+    {!user?<div className="notice">Sign in to manage your account settings. <a href="/account">Open sign in ↗</a></div>:
+      <div className="list-grid">
+        <div className="data-card"><small>ACCOUNT</small><h3>@{user.username}</h3><p>{user.email}</p><span className="status">{user.role}</span></div>
+        <div className="data-card"><small>GOOGLE</small><h3>{google?'Connected':'Not connected'}</h3><p>{google?.displayName||'Google sign-in is not linked to this account.'}</p><span className="status">{google?'LINKED':'OPTIONAL'}</span></div>
+        <div className="data-card"><small>KICK</small><h3>{kick?'Verified and linked':'Not connected'}</h3><p>{kick?.displayName||'A verified Kick account is required before submitting a Streamer application.'}</p>
+          {kick?<span className="status">KICK VERIFIED</span>:<button className="primary full" onClick={onLinkKick}>Connect Kick account</button>}
+        </div>
+      </div>}
+    <div className="form-card"><h3>Streamer eligibility</h3><p className="muted">To apply to become a NEXORA Streamer, connect your own Kick account. NEXORA verifies the link using Kick OAuth; entering another channel URL alone is not enough.</p></div>
+    <div className="form-card"><h3>Language and display</h3><p className="muted">Use the floating language switcher at the bottom of the page to switch between Arabic and English. Your choice is saved in this browser.</p></div>
   </>;
 }
 function GameRadarPanel({rows}:any) {

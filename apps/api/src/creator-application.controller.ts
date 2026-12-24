@@ -1,6 +1,7 @@
 import { BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, Param, Patch, Post, Req, UseGuards } from '@nestjs/common';
 import { IsIn, IsOptional, IsString, IsUrl, MaxLength, MinLength } from 'class-validator';
 import { AuthGuard } from './auth.guard';
+import { ModuleAccessGuard } from './module-access.guard';
 import { PrismaService } from './prisma.service';
 
 class ApplyDto {
@@ -14,13 +15,14 @@ class DecisionDto {
   @IsOptional() @IsString() @MaxLength(500) reason?: string;
 }
 
-@UseGuards(AuthGuard)
+@UseGuards(AuthGuard, ModuleAccessGuard)
 @Controller('creator-applications')
 export class CreatorApplicationController {
   constructor(private db: PrismaService) {}
 
   private staff(req: any) {
     if (!['OWNER', 'ADMIN'].includes(req.user.role)) throw new ForbiddenException();
+    if (req.user.role !== 'OWNER' && !(req.user.adminPermissions || []).includes('creator_applications.review')) throw new ForbiddenException('Missing admin permission: creator_applications.review');
   }
 
   @Get('me') mine(@Req() req: any) {
@@ -30,6 +32,14 @@ export class CreatorApplicationController {
   @Post() async apply(@Req() req: any, @Body() dto: ApplyDto) {
     if (req.user.role !== 'USER') throw new ForbiddenException('Only gamer accounts can apply');
     const userId = req.user.sub;
+    const kick = await this.db.connectedAccount.findUnique({
+      where: { userId_provider: { userId, provider: 'KICK' } }
+    });
+    if (!kick) throw new BadRequestException('Connect and verify your Kick account before applying to become a Streamer.');
+    if (dto.platform !== 'KICK') throw new BadRequestException('A verified Kick account is required for Streamer applications.');
+    let channelHost = '';
+    try { channelHost = new URL(dto.channelUrl).hostname.toLowerCase(); } catch {}
+    if (!['kick.com','www.kick.com'].includes(channelHost)) throw new BadRequestException('Streamer channel URL must be a Kick channel URL.');
     const old = await this.db.creatorApplication.findUnique({ where: { userId } });
     if (old?.status === 'PENDING_REVIEW') throw new ConflictException('Application already submitted');
     const data = { ...dto, status: 'PENDING_REVIEW', reason: null, reviewedBy: null, reviewedAt: null };

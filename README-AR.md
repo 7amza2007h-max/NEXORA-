@@ -1,141 +1,156 @@
-# NEXORA Gaming Hub — Bilingual UI Update v0.7.0
+# NEXORA v0.8 — Gaming & Streaming Platform Foundation
 
-هذه حزمة تطوير محلية موسّعة لتجربة الوظائف الأساسية للمنصة على Windows 11. تحتوي على موقع Next.js، وAPI باستخدام NestJS، وقاعدة PostgreSQL، وصلاحيات، وأقسام للمجتمع والبطولات والستريمرز وZom Short.
+NEXORA تجمع اللاعبين وصنّاع المحتوى والمجتمعات والبطولات في منصة واحدة. هذه الحزمة تطوّر نسخة v0.7 وتضيف أساس تسجيل Google وKick، طلبات اعتماد الستريمرز المرتبطة بحساب Kick، صلاحيات المدراء، مركز تحكم المالك، ومدير الأقسام.
 
-> هذه نسخة MVP للتطوير والاختبار المحلي، وليست بعد إصدار إنتاج نهائي. بعض الخصائص الخارجية أو الآنية تحتاج خدمات وموافقات ومفاتيح من مزوديها، ومذكورة بوضوح أدناه.
+> **تنبيه صريح:** هذه دفعة تطوير قابلة للاختبار وليست إعلان إطلاق إنتاج نهائي. يلزم نشر خادم API وقاعدة البيانات بشكل منفصل عن Cloudflare Pages، وإكمال إعداد OAuth، وتشغيل اختبارات البناء والتكامل على بيئة Staging قبل نشرها للمستخدمين.
 
-## 1. متطلبات الكمبيوتر
-- Windows 11.
-- Node.js 20 LTS أو إصدار أحدث.
-- Docker Desktop مع تفعيل WSL 2.
-- اتصال إنترنت في أول تشغيل لتنزيل حزم البرمجة وصور PostgreSQL وRedis.
-- ذاكرة 16GB مناسبة للتطوير المحلي.
+## البنية التقنية
 
-## 2. التشغيل لأول مرة
-1. نزّل ملف ZIP وفك ضغط مجلد `NEXORA` في مسار بسيط مثل `C:\Projects\NEXORA`.
-2. شغّل Docker Desktop وانتظر حتى تظهر حالة Running.
-3. انقر مرتين على `setup-and-run.bat`.
-4. انتظر حتى ينتهي تثبيت الحزم وإنشاء الجداول والحسابات التجريبية.
-5. افتح الموقع: http://localhost:3000
-6. فحص الخادم: http://localhost:4000/api/health
+- واجهة Next.js + React + TypeScript، معدّة لـ Static Export.
+- API مستقل باستخدام NestJS.
+- PostgreSQL عبر Prisma.
+- Cloudflare Pages للواجهة.
+- خادم Node.js منفصل لتشغيل NestJS API.
+- PWA لإضافة الموقع إلى شاشة iPhone الرئيسية، وتهيئة Capacitor لـ Android.
 
-في المرات التالية شغّل `start.bat`. لإيقاف PostgreSQL وRedis شغّل `stop.bat`. لفتح واجهة قاعدة البيانات Prisma Studio شغّل `db-studio.bat`.
+## مكونات v0.8 المضافة
 
-إذا ظهرت رسالة خطأ أثناء الإعداد، لا تحذف المجلدات عشوائياً؛ احتفظ بنص الخطأ أو صورته لمعالجته.
+### تسجيل الدخول
+- تسجيل البريد وكلمة المرور الحالي.
+- Google Identity Services: يرسل المتصفح ID token ويتحقق الخادم منه باستخدام Google Auth Library.
+- Kick OAuth 2.1 Authorization Code + PKCE S256.
+- ربط حساب Kick بحساب NEXORA مسجّل.
+- تذكرة تسجيل دخول قصيرة العمر وأحادية الاستخدام بعد Kick callback.
 
-## 3. حسابات التجربة
-هذه الحسابات تُنشأ تلقائياً عند تشغيل seed. هي محلية فقط، ولا تستخدمها في استضافة عامة:
+### اعتماد الستريمرز
+- المستخدم يربط Kick أولاً عبر OAuth.
+- لا يقبل Backend طلب Streamer بدون حساب Kick مرتبط.
+- رابط القناة يجب أن يكون من `kick.com`.
+- الطلب يظهر في لوحة الإدارة.
+- Owner أو Admin لديه `creator_applications.review` يستطيع القبول أو الرفض مع سبب.
+- القبول ينشئ Creator Profile ويحوّل الدور إلى CREATOR.
+- Owner يستطيع تعليق الاعتماد أو إعادته أو سحبه، مع إشعار وسجل تدقيق.
 
-| الدور | البريد | كلمة المرور |
-|---|---|---|
-| Player | `player@nexora.local` | `NexoraPlayer!2026` |
+### الإدارة والمالك
+- Owner يستطيع تعيين دور ADMIN للمستخدمين.
+- Owner يمنح ويسحب صلاحيات Admin بشكل منفصل.
+- صلاحيات Admin المتاحة: عرض المستخدمين، تعليق الحسابات، مراجعة طلبات الستريمرز، البطولات، المقاطع، الإشراف على منشورات المجتمعات، عرض سجل التدقيق، وإرسال الإشعارات العامة.
+- Owner Control Center داخل Admin Dashboard.
+- مدير الأقسام: تفعيل/تعطيل، إظهار/إخفاء، ترتيب، اسم عرض، وتحديد الأدوار المسموحة.
+- إنشاء صفحات مخصصة معلوماتية بوصف ورابط HTTPS آمن.
+- تعطيل الأقسام يُفرض على مسارات API المرتبطة بها، وليس على القائمة فقط.
 
-## 4. سيناريو اختبار مقترح
-1. ادخل بحساب Owner.
-2. افتح Admin Dashboard، وفعّل حساب Streamer عند الحاجة.
-3. من صف الستريمر امنحه صلاحية `create_tournament`.
-4. سجّل الخروج وادخل بحساب Streamer.
-5. افتح Creator Dashboard وأضف رابط قناتك التجريبي، ويمكنك ضبط حالة البث يدوياً.
-6. من Zom Short ارفع ملف MP4 أو WebM لا يتجاوز 150MB. سيرسل للمراجعة قبل ظهوره في القائمة العامة.
-7. أنشئ بطولة؛ ستصل إلى قائمة Pending Review.
-8. ارجع إلى Owner واعتمد البطولة والمقطع من لوحة الإدارة.
-9. ادخل بحساب Player لتصفح المحتوى والبطولات، والتسجيل بفريق، ومتابعة الستريمرز، والبحث عن Squad.
-10. جرّب إنشاء مجتمع، والانضمام إليه، وكتابة منشور، والبحث عن مستخدم لإرسال رسالة مباشرة.
+## تشغيل محلي
 
-## 5. الوظائف المنفذة في النسخة المحلية
-- إنشاء حساب وتسجيل دخول، وتخزين كلمات المرور باستخدام bcrypt وإصدار JWT.
-- ملف اللاعب وتعديل السيرة والبلد واللغة، وحفظ الألعاب والرتب والمنصة ومعرّف اللاعب.
-- مكتبة ألعاب أولية، مستويات Gaming/Watching/Community XP (عرض وحفظ الهيكل الأساسي، وليس نظام مكافآت متكامل).
-- طلب تفعيل حساب Creator واعتماده بواسطة Owner.
-- لوحة Owner/Admin ومؤشرات أساسية وإدارة المستخدمين، وتفعيل الستريمر، ومنح وسحب Creator Permissions، وسجل تدقيق.
-- Creator Dashboard، روابط Twitch/Kick/YouTube العامة التي يضيفها الستريمر يدوياً، وضبط Live/Offline يدوياً.
-- Streamers directory، متابعة الستريمر، وإشعار متابعة جديد.
-- Find Squad: إنشاء وعرض طلبات البحث عن لاعبين.
-- Gamer Match: اقتراح لاعبين لديهم ملف للعبة نفسها، مع مرشح منطقة بسيط.
-- Game Radar: عدد ملفات اللاعبين والأنشطة المرتبطة بكل لعبة.
-- Zom Short: رفع فيديو محلي، عنوان، ربط اسم الناشر واللعبة والمنصة، عرض رابط المصدر عند إدخاله، الإعجاب، ومراجعة الإدارة قبل النشر.
-- Tournaments: تصفح البطولات المعتمدة، طلب إنشاء، مراجعة، تسجيل الفرق وتحديث الحالة.
-- Communities: إنشاء مجتمع، انضمام الأعضاء، وعرض/نشر المنشورات.
-- Messages: البحث عن مستخدم وإرسال الرسائل المباشرة وعرضها.
-- Notifications: متابعة وإشعارات جديدة ورسائل، وتعليم الإشعار كمقروء.
-- Challenges وWatch Party وVoice Rooms وTalent Arena وGaming Market وClip Battle وStream Schedule: إنشاء عناصر/غرف أو إدراجات، والانضمام إليها، حسب الصلاحية المناسبة. تفاصيل ما لا يزال غير متصل موضحة أدناه.
-- PWA manifest وService Worker وأيقونات وأساسيات إضافة الموقع إلى شاشة الهاتف.
+المتطلبات:
+- Node.js 20 أو أحدث.
+- PostgreSQL 15 أو أحدث.
+- قاعدة بيانات PostgreSQL فارغة أو مخصصة للتطوير.
+- متغير `JWT_SECRET` عشوائي بطول 32 حرفاً أو أكثر.
 
-## 6. الصلاحيات
-- Owner هو الدور الأعلى، ويمكنه تفعيل الستريمر ومنح أو سحب الصلاحيات.
-- Admin يمكنه مراجعة البطولات واللقطات وإدارة عمليات الإدارة المسموحة، لكنه لا يستطيع منح نفسه أو غيره Creator Permissions في هذه النسخة.
-- Creator Dashboard يظهر لحساب Creator فقط.
-- زر Admin Dashboard يظهر لـ Owner/Admin فقط.
-- صلاحية `create_tournament` مطلوبة للستريمر لإنشاء بطولة، وتدخل البطولة مراجعة الإدارة قبل النشر.
-- هذه القيود مطبقة في مسارات API إلى جانب إخفاء عناصر الواجهة.
+1. جهّز `apps/api/.env` من `apps/api/.env.example`، وأدخل `DATABASE_URL` و`JWT_SECRET` وبيانات Owner (`OWNER_EMAIL`, `OWNER_PASSWORD`). لا تضع هذه الأسرار في GitHub.
+2. ثبّت الاعتماديات داخل `apps/api` و`apps/web`.
+3. أنشئ Prisma Client وطبّق المخطط ثم أنشئ Owner:
+   ```bash
+   cd apps/api
+   npm install
+   npx prisma generate
+   npx prisma db push
+   npm run db:seed
+   ```
+4. شغّل API:
+   ```bash
+   npm run start:dev
+   ```
+5. في نافذة ثانية، جهّز `apps/web/.env.local`:
+   ```env
+   NEXT_PUBLIC_API_URL=http://localhost:4000/api
+   ```
+   ثم:
+   ```bash
+   cd apps/web
+   npm install
+   npm run dev
+   ```
+6. افتح `http://localhost:3000`، وفحص API هو `http://localhost:4000/api/health`.
 
-## 7. الملفات والفيديو
-- ملفات الرفع المحلية تحفظ داخل `apps/api/uploads`.
-- الحد الأعلى للملف 150MB، والأنواع المدعومة MP4 وWebM وJPG وPNG وWebP.
-- قبل النشر العام يجب نقل التخزين إلى Object Storage مثل S3-compatible مع CDN، وتطبيق فحص ملفات ومعدلات طلب، وسياسة حقوق وبلاغات وحذف واعتراض.
+لا توجد حسابات Player أو Streamer تجريبية تُنشأ تلقائياً في هذا الإصدار. ينشأ Owner فقط عندما تكون `OWNER_EMAIL` و`OWNER_PASSWORD` موجودتين عند تشغيل seed. إذا كان الحساب موجوداً مسبقاً، يقوم seed بترقية دوره إلى OWNER ولا يغيّر كلمة مروره.
 
-## 8. ما يحتاج مزوداً خارجياً أو تطويراً قبل الإطلاق
-- **Twitch / Kick / YouTube:** لا يوجد OAuth فعلي أو قراءة Live Status آلية في هذه الحزمة. إدارة الروابط والحالة يدوية. التوصيل الحقيقي يحتاج تسجيل تطبيق مطوّر ومفاتيح API وOAuth scopes وموافقات المنصات.
-- **Live Now:** يعرض حالات البث المسجلة يدوياً حالياً، وليس اكتشافاً آنياً من المنصات.
-- **Zom Short Auto Highlights:** لا يوجد استخراج تلقائي من بثوث الغير. المقاطع الحالية يجب أن يرفعها صاحبها أو يملك حق استخدامها.
-- **Messages:** رسائل أساسية عبر API وليست WebSocket فورية، ولا تحتوي على كامل ميزات الحظر والبلاغات والتشفير الطرفي.
-- **Voice Rooms:** سجلات غرف وانضمام أعضاء فقط؛ الصوت الحي يتطلب WebRTC/SFU وخادم وسائط.
-- **Watch Party:** إنشاء مساحة ورابط فقط؛ لا توجد مزامنة تشغيل أو تحكم جماعي بالفيديو.
-- **Gaming Market:** إعلانات معلوماتية فقط، دون مدفوعات أو Escrow أو تحقق بائع.
-- **Challenges / Clip Battle / Talent Arena / Stream Schedule:** لها سجلات ومشاركة أولية؛ أنظمة التحكيم والتصويت والجوائز والإشعارات الذكية والمراجعة التفصيلية تحتاج توسعة.
-- **XP & Achievements:** الهيكل محفوظ، لكن قواعد XP الموثوقة ومنع الغش والإنجازات الكاملة لم تُنفذ.
-- **Settings:** مساحة تأسيسية، وليست مركز إدارة كامل لإعدادات الخصوصية والأمان.
-- **Moderation:** مراجعة أساسية للبطولات وZom Short، وليست نظام Trust & Safety متكاملاً.
+## متغيرات OAuth
 
-## 9. Android APK وiPhone
-### Android
-الحزمة تجهّز مشروع Capacitor، لكنها لا تحتوي على APK جاهز. لبناء APK يلزم تثبيت Android Studio وJava JDK وAndroid SDK:
-1. افتح `apps/web/.env.local` قبل بناء التطبيق.
-2. اضبط `NEXT_PUBLIC_API_URL` على عنوان API يمكن لهاتف Android الوصول إليه. المحاكي يستطيع عادة استخدام `http://10.0.2.2:4000/api` بدلاً من localhost. الهاتف الحقيقي يحتاج عنوان IP للكمبيوتر على نفس الشبكة أو خادماً عاماً.
-3. شغّل `prepare-android.bat`.
-4. من Android Studio افتح مشروع Android الذي تم توليده، ثم Build > Build Bundle(s) / APK(s) > Build APK(s).
-5. ملف Debug APK يظهر عادةً داخل `apps/web/android/app/build/outputs/apk/debug/app-debug.apk`.
+### واجهة Cloudflare Pages (Build Variables)
+- `NEXT_PUBLIC_API_URL`: عنوان NestJS API الحقيقي متبوعاً بـ `/api`.
+- `NEXT_PUBLIC_GOOGLE_CLIENT_ID`: Web Client ID العام من Google.
 
-### iPhone
-لا يوجد تطبيق iOS أصلي في هذه الحزمة. بعد نشر الموقع على دومين HTTPS:
-Safari > Share > Add to Home Screen > Add.
+### خادم API (Server Secrets)
+- `DATABASE_URL`
+- `JWT_SECRET`
+- `WEB_ORIGIN`
+- `API_PUBLIC_URL`
+- `GOOGLE_CLIENT_ID`
+- `KICK_CLIENT_ID`
+- `KICK_CLIENT_SECRET`
+- `KICK_REDIRECT_URI`
+- `OWNER_EMAIL`
+- `OWNER_PASSWORD`
+- `OWNER_USERNAME` (اختياري)
 
-## 10. إعداد قاعدة البيانات
-من مجلد NEXORA:
-- `npm run db:generate` توليد Prisma Client.
-- `npm run db:push` تطبيق تحديثات مخطط قاعدة البيانات على قاعدة التطوير.
-- `npm run db:seed` إضافة حسابات التجربة والألعاب، وطلب Squad تجريبي، وبطولة تجريبية معتمدة، وملفات ألعاب للاعب والستريمر.
-- `npm run db:studio` فتح واجهة إدارة البيانات.
+Google Client ID في Pages يجب أن يطابق القيمة على API. أسرار Kick وJWT وقاعدة البيانات توضع على خادم API فقط، ولا توضع داخل المتصفح أو مستودع GitHub.
 
-لإزالة جميع بيانات PostgreSQL وRedis المحلية نهائياً:
-`docker compose down -v`
+اقرأ `PRODUCTION-SETUP-AR.md` للتعليمات التفصيلية لإعداد Google Origins وKick Callback ونشر API.
 
-تحذير: هذا الأمر يمسح بيانات التجربة بالكامل.
+## النشر على Cloudflare + GitHub
 
-## 11. قبل الاستضافة العامة
-هذه النسخة مخصصة للتطوير المحلي. قبل فتحها على الإنترنت يجب:
-- تغيير كلمات المرور التجريبية وكلمة مرور PostgreSQL و`JWT_SECRET`.
-- عدم رفع ملفات `.env` أو الأسرار إلى Git.
-- استخدام HTTPS ودومين وتخزين ملفات خارجي ونسخ احتياطية.
-- ترقية أسلوب الجلسات إلى Cookies آمنة/HttpOnly أو تصميم جلسات مناسب، وعدم الاكتفاء بتخزين JWT في localStorage للإنتاج.
-- إضافة Rate Limiting، التحقق من البريد واستعادة كلمة المرور، سياسات الخصوصية، حماية CSRF حسب تصميم الجلسات، مراجعة صلاحيات شاملة واختبارات أمنية.
-- تنفيذ اختبارات وحدة وتكامل وE2E، واختبار تحميل الفيديو والعمليات الخلفية، ومراجعة قانونية لحقوق المقاطع والموسيقى.
-- توصيل مزودي البث ومزودي الصوت/الفيديو الحقيقيين بعقودهم ومفاتيحهم الرسمية.
+إعداد Cloudflare Pages للواجهة:
+- Production branch: `main`
+- Root directory: `apps/web`
+- Framework: `Next.js (Static HTML Export)`
+- Build command: `npx next build`
+- Output directory: `out`
 
-**الإصدار: 0.4.0 — Local MVP.**
+**Pages ينشر الواجهة فقط.** خادم NestJS يحتاج خدمة Node.js مستقلة أو VPS وقاعدة PostgreSQL. لا تستخدم عنوان `localhost` في `NEXT_PUBLIC_API_URL` بعد النشر. لا تغيّر DNS أو تستبدل موقعك القديم قبل اختبار Staging.
 
-## تحديث 0.5
-- ضع في `apps/api/.env`: قيمة `JWT_SECRET` عشوائية (32 حرفاً فأكثر)، و`OWNER_EMAIL` و`OWNER_PASSWORD` (12 حرفاً فأكثر).
-- نفّذ: `npm run db:generate` ثم `npm run db:push` ثم `npm run db:seed`.
-- طلبات الستريمر: الصفحة `/creator`.
-- الاختبارات: داخل `apps/api` نفّذ `npm run build && npm test`.
-- إن كانت قاعدتك القديمة تحوي حساب `owner@nexora.local` فغيّر كلمة مروره أو احذفه قبل أي نشر.
+يوجد GitHub Actions workflow أساسي في `.github/workflows/ci.yml` لفحص بناء API والواجهة.
 
+## الأقسام والجاهزية
 
-## تبديل اللغة — v0.7.0
-- أضيف زر ثابت لتبديل اللغة بين العربية والإنجليزية في جميع صفحات الواجهة.
-- يتم حفظ اختيار اللغة في المتصفح باستخدام `localStorage` ويستمر بعد تحديث الصفحة.
-- يتم تحديث `lang` و`dir` تلقائياً إلى `ar/rtl` أو `en/ltr` مع تعديلات CSS للمحاذاة والخط.
-- تتم ترجمة نصوص الواجهة المعروفة وخصائص مثل placeholders وaria-labels. أسماء المستخدمين ومحتوى المستخدمين وعناوين الألعاب وأسماء المنصات والروابط تبقى كما أدخلها أصحابها.
-- هذه طبقة ترجمة أولية مبنية على قاموس الواجهة؛ راجع النصوص الجديدة التي تضيفها لاحقاً وأضف مقابلها في `apps/web/app/language-provider.tsx`.
-- لم يتم تنفيذ بناء Next.js في بيئة التجهيز الحالية لأن تنزيل اعتماديات npm تعذر بسبب عدم الوصول إلى registry؛ تم فحص سلامة صياغة TypeScript/TSX للملفات المعدلة فقط.
+الأقسام الأساسية الموجودة في المشروع تشمل: Profile، Games، Streamers، Live Now، Zom Short، Find Squad، Messages، Tournaments، Challenges، Communities، Watch Party، Talent Arena، Gaming Market، Game Radar، Voice Rooms، Gamer Match، Clip Battle، Stream Schedule، Notifications، Creator Dashboard وAdmin Dashboard.
+
+بعض الأقسام لها CRUD/مشاركة أولية وتحتاج خدمات وتوسعة قبل اعتبارها وظائف إنتاجية كاملة:
+- Live Now يعتمد حالة البث المسجلة حالياً؛ لم يُنفذ مزامنة تلقائية كاملة من منصات البث.
+- الرسائل عبر REST وقاعدة البيانات، وليست WebSocket فورية.
+- Voice Rooms تُنشئ سجلات غرف ومشاركين؛ الصوت الحي يحتاج WebRTC/SFU.
+- Watch Party تنشئ نشاطاً ورابطاً؛ مزامنة تشغيل الفيديو غير مكتملة.
+- Gaming Market إعلانات معلوماتية؛ لا يوجد دفع أو Escrow.
+- Zom Short يحتاج تخزين R2 بروابط رفع موقعة وفحص وسائط وسياسة حقوق قبل الإنتاج العام. الرفع الحالي محلي على خادم API.
+- Challenges وTalent Arena وClip Battle وStream Schedule تعتمد Feature Items أساسية؛ أنظمة التصويت والجوائز والتقويم والتنبيهات المتقدمة تحتاج تطويراً إضافياً.
+- لا يوجد استخراج تلقائي لمقاطع الآخرين. يجب أن يملك الرافع حقوق المحتوى أو إذناً باستخدامه.
+
+## أوامر الاختبار
+
+بعد تثبيت الاعتماديات:
+```bash
+cd apps/api
+npx prisma generate
+npm run build
+npm test
+```
+وفي مجلد `apps/web`:
+```bash
+npm run build
+```
+
+## قبل الإطلاق العام
+
+- نفّذ Prisma migrations مُدارة بعد اختبار المخطط على نسخة Staging؛ `db push` مناسب للتطوير وليس سجل ترحيلات إنتاجياً.
+- انقل رفع الوسائط إلى R2 أو Object Storage مع Signed URLs.
+- اختبر OAuth فعلياً على الدومين المنشور.
+- أضف تأكيد البريد واستعادة كلمة المرور، وإدارة جلسات/إبطالها.
+- راجع Rate Limiting وCSRF/XSS ورفع الملفات وCORS.
+- أضف نسخاً احتياطية ومراقبة وسجلات وأخطاء وتنبيهات.
+- نفّذ اختبارات E2E وSecurity وLoad.
+- اختبر iPhone Safari PWA وAndroid Capacitor.
+
+## ملاحظة التحقق لهذه الحزمة
+
+تم فحص صياغة ملفات TypeScript/TSX والتحقق من ملفات JSON. لم يكتمل تثبيت حزم npm في بيئة تجهيز هذه النسخة؛ لذلك لم يتم تأكيد `next build` أو `nest build` أو Prisma generation/validation أو الاتصال بقاعدة PostgreSQL. هذه الفحوص ضرورية قبل اعتمادها للإنتاج.

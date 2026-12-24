@@ -23,7 +23,7 @@ async function bootstrap() {
   });
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
   app.useStaticAssets(join(process.cwd(), 'uploads'), { prefix: '/uploads/' });
-  const port = Number(process.env.API_PORT || 4000);
+  const port = Number(process.env.PORT || process.env.API_PORT || 4000);
   await app.listen(port);
   console.log(`NEXORA API running at http://localhost:${port}/api`);
 }

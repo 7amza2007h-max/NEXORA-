@@ -10,18 +10,23 @@ import { mkdirSync } from 'fs';
 import { randomUUID } from 'crypto';
 import { AuthGuard } from './auth.guard';
 import { PrismaService } from './prisma.service';
+import { ModuleAccessGuard } from './module-access.guard';
 
 const ADMIN_ROLES = ['OWNER', 'ADMIN'];
 const OWNER_ROLE = 'OWNER';
 const VALID_ROLES = ['USER', 'CREATOR', 'ADMIN'];
 
+@UseGuards(ModuleAccessGuard)
 @Controller()
 export class PlatformController {
   constructor(private db: PrismaService) {}
 
-  private admin(user: any, ownerOnly = false) {
+  private admin(user: any, ownerOnly = false, permission?: string) {
     if (ownerOnly ? user.role !== OWNER_ROLE : !ADMIN_ROLES.includes(user.role)) {
       throw new ForbiddenException('You do not have permission for this action');
+    }
+    if (permission && user.role !== OWNER_ROLE && !(user.adminPermissions || []).includes(permission)) {
+      throw new ForbiddenException(`Missing admin permission: ${permission}`);
     }
   }
 
@@ -49,7 +54,9 @@ export class PlatformController {
       select: {
         id: true, username: true, email: true, role: true, createdAt: true,
         profile: true, creatorProfile: true, levels: true, userGames: { include: { game: true } },
-        permissions: { where: { revokedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] } }
+        permissions: { where: { revokedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] } },
+        connectedAccounts: { select: { provider: true, externalId: true, displayName: true, createdAt: true } },
+        adminPermissions: { where: { revokedAt: null } }
       }
     });
     if (!user) throw new NotFoundException('User not found');
@@ -104,6 +111,23 @@ export class PlatformController {
         role: body.role ? String(body.role).slice(0, 60) : null
       },
       include: { game: true }
+    });
+  }
+
+  @Get('live-now')
+  async liveNow() {
+    return this.db.user.findMany({
+      where: {
+        role: 'CREATOR', isActive: true,
+        creatorProfile: { is: { status: 'ACTIVE' } },
+        streams: { some: { isLive: true } }
+      },
+      select: {
+        id: true, username: true, profile: true, creatorProfile: true,
+        streams: { where: { isLive: true }, orderBy: { updatedAt: 'desc' } },
+        _count: { select: { followers: true } }
+      },
+      orderBy: { createdAt: 'desc' }
     });
   }
 
@@ -201,7 +225,7 @@ export class PlatformController {
   @UseGuards(AuthGuard)
   @Patch('tournaments/:id/review')
   async reviewTournament(@Req() req: any, @Param('id') id: string, @Body() body: any) {
-    this.admin(req.user);
+    this.admin(req.user, false, 'tournaments.review');
     const decision = body.decision === 'APPROVE' ? 'APPROVED' : body.decision === 'REJECT' ? 'CANCELLED' : null;
     if (!decision) throw new BadRequestException('Decision must be APPROVE or REJECT');
     const row = await this.db.tournament.update({
@@ -293,7 +317,7 @@ export class PlatformController {
   @UseGuards(AuthGuard)
   @Patch('zom-shorts/:id/review')
   async reviewShort(@Req() req: any, @Param('id') id: string, @Body() body: any) {
-    this.admin(req.user);
+    this.admin(req.user, false, 'clips.review');
     const status = body.decision === 'APPROVE' ? 'PUBLISHED' : body.decision === 'REJECT' ? 'REJECTED' : null;
     if (!status) throw new BadRequestException('Decision must be APPROVE or REJECT');
     const row = await this.db.zomShort.update({ where: { id }, data: { status }, include: { creator: { select: { username: true } } } });
@@ -583,9 +607,9 @@ export class PlatformController {
   @UseGuards(AuthGuard)
   @Get('admin/users')
   async adminUsers(@Req() req: any) {
-    this.admin(req.user);
+    this.admin(req.user, false, 'users.view');
     return this.db.user.findMany({
-      select: { id: true, username: true, email: true, role: true, isActive: true, createdAt: true, creatorProfile: true, permissions: { where: { revokedAt: null } } },
+      select: { id: true, username: true, email: true, role: true, isActive: true, createdAt: true, creatorProfile: true, permissions: { where: { revokedAt: null } }, adminPermissions: { where: { revokedAt: null } } },
       orderBy: { createdAt: 'desc' }, take: 200
     });
   }
@@ -597,8 +621,15 @@ export class PlatformController {
     if (!VALID_ROLES.includes(body.role)) throw new BadRequestException('Unsupported role');
     const existing = await this.db.user.findUnique({ where: { id } });
     if (!existing) throw new NotFoundException('User not found');
-    if (existing.role === 'OWNER') throw new BadRequestException('Owner role is protected in the local MVP');
+    if (existing.role === 'OWNER') throw new BadRequestException('Owner role is protected');
+    if (body.role === 'CREATOR') {
+      const kick = await this.db.connectedAccount.findUnique({ where: { userId_provider: { userId: id, provider: 'KICK' } } });
+      if (!kick) throw new BadRequestException('A verified Kick account is required before Creator approval.');
+    }
     const user = await this.db.user.update({ where: { id }, data: { role: body.role } });
+    if (existing.role === 'ADMIN' && body.role !== 'ADMIN') {
+      await this.db.adminPermission.updateMany({ where: { userId: id, revokedAt: null }, data: { revokedAt: new Date() } });
+    }
     if (body.role === 'CREATOR') {
       await this.db.creatorProfile.upsert({
         where: { userId: id },
@@ -607,6 +638,9 @@ export class PlatformController {
       });
     } else {
       await this.db.creatorProfile.updateMany({ where: { userId: id }, data: { status: 'SUSPENDED' } });
+      if (existing.role === 'CREATOR') {
+        await this.db.creatorPermission.updateMany({ where: { userId: id, revokedAt: null }, data: { revokedAt: new Date() } });
+      }
     }
     await this.audit(req.user.sub, 'USER_ROLE_CHANGED', 'User', id, { role: body.role });
     return { id: user.id, username: user.username, role: user.role };
@@ -618,7 +652,9 @@ export class PlatformController {
     this.admin(req.user, true);
     const user = await this.db.user.findUnique({ where: { id } });
     if (!user) throw new NotFoundException('User not found');
-    if (user.role === 'OWNER') throw new BadRequestException('Owner account cannot be converted to a creator');
+    if (['OWNER','ADMIN'].includes(user.role)) throw new BadRequestException('Privileged staff accounts cannot be converted to creators');
+    const kick = await this.db.connectedAccount.findUnique({ where: { userId_provider: { userId: id, provider: 'KICK' } } });
+    if (!kick) throw new BadRequestException('A verified Kick account is required before Creator approval.');
     await this.db.user.update({ where: { id }, data: { role: 'CREATOR' } });
     const profile = await this.db.creatorProfile.upsert({
       where: { userId: id }, create: { userId: id, displayName: user.username, status: 'ACTIVE' },
@@ -629,13 +665,55 @@ export class PlatformController {
   }
 
   @UseGuards(AuthGuard)
+  @Patch('admin/creators/:id/status')
+  async updateCreatorStatus(@Req() req: any, @Param('id') id: string, @Body() body: any) {
+    this.admin(req.user, true);
+    if (!['ACTIVE','SUSPENDED','REVOKED'].includes(body.status)) {
+      throw new BadRequestException('Status must be ACTIVE, SUSPENDED or REVOKED');
+    }
+    const user = await this.db.user.findUnique({ where: { id } });
+    if (!user || ['OWNER','ADMIN'].includes(user.role)) throw new NotFoundException('Creator not found');
+    if (body.status === 'ACTIVE') {
+      const kick = await this.db.connectedAccount.findUnique({ where: { userId_provider: { userId: id, provider: 'KICK' } } });
+      if (!kick) throw new BadRequestException('A verified Kick account is required to reactivate a Streamer.');
+    }
+    const status = body.status === 'ACTIVE' ? 'ACTIVE' : 'SUSPENDED';
+    const result = await this.db.$transaction(async tx => {
+      const profile = await tx.creatorProfile.upsert({
+        where: { userId: id },
+        create: { userId: id, displayName: user.username, status },
+        update: { status }
+      });
+      const role = body.status === 'REVOKED' ? 'USER' : 'CREATOR';
+      await tx.user.update({ where: { id }, data: { role } });
+      if (body.status === 'REVOKED') {
+        await tx.creatorPermission.updateMany({ where: { userId: id, revokedAt: null }, data: { revokedAt: new Date() } });
+      }
+      await tx.notification.create({ data: {
+        userId: id,
+        title: 'Streamer account status changed',
+        body: body.status === 'ACTIVE' ? 'Your Creator access has been restored.' :
+          body.status === 'REVOKED' ? 'Your Streamer approval has been revoked.' :
+          'Your Creator access has been suspended by the platform.'
+      }});
+      await tx.auditLog.create({ data: {
+        actorId: req.user.sub, action: `CREATOR_${body.status}`, targetType: 'User', targetId: id
+      }});
+      return profile;
+    });
+    return result;
+  }
+
+  @UseGuards(AuthGuard)
   @Post('admin/creators/:id/permissions')
   async grantCreatorPermission(@Req() req: any, @Param('id') id: string, @Body() body: any) {
     this.admin(req.user, true);
     const supported = ['creator_dashboard', 'create_tournament', 'manage_clips', 'manage_community', 'create_challenges', 'feature_clips'];
     if (!supported.includes(body.permission)) throw new BadRequestException('Unsupported creator permission');
-    const creator = await this.db.user.findUnique({ where: { id } });
-    if (!creator || creator.role !== 'CREATOR') throw new BadRequestException('Activate this user as a creator first');
+    const creator = await this.db.user.findUnique({ where: { id }, include: { creatorProfile: true } });
+    if (!creator || creator.role !== 'CREATOR' || creator.creatorProfile?.status !== 'ACTIVE') {
+      throw new BadRequestException('An active, approved Creator account is required before granting Creator permissions');
+    }
     const grant = await this.db.creatorPermission.create({
       data: { userId: id, permission: body.permission, grantedBy: req.user.sub, expiresAt: body.expiresAt ? new Date(body.expiresAt) : null }
     });
@@ -657,7 +735,7 @@ export class PlatformController {
   @UseGuards(AuthGuard)
   @Get('admin/zom-shorts/pending')
   async pendingShorts(@Req() req: any) {
-    this.admin(req.user);
+    this.admin(req.user, false, 'clips.review');
     return this.db.zomShort.findMany({
       where: { status: 'PENDING_REVIEW' },
       include: { creator: { select: { id: true, username: true } }, game: true },
@@ -668,17 +746,76 @@ export class PlatformController {
   @UseGuards(AuthGuard)
   @Get('admin/tournaments/pending')
   async pendingTournaments(@Req() req: any) {
-    this.admin(req.user);
+    this.admin(req.user, false, 'tournaments.review');
     return this.db.tournament.findMany({
       where: { status: 'PENDING_REVIEW' }, include: { game: true, organizer: { select: { username: true } } },
       orderBy: { createdAt: 'asc' }
     });
   }
 
+
+  @UseGuards(AuthGuard)
+  @Patch('admin/users/:id/status')
+  async setUserStatus(@Req() req: any, @Param('id') id: string, @Body() body: any) {
+    this.admin(req.user, false, 'users.suspend');
+    if (typeof body.isActive !== 'boolean') throw new BadRequestException('isActive must be true or false');
+    const target = await this.db.user.findUnique({ where: { id } });
+    if (!target) throw new NotFoundException('User not found');
+    if (target.role === 'OWNER') throw new BadRequestException('Owner account is protected');
+    const updated = await this.db.user.update({ where: { id }, data: { isActive: body.isActive } });
+    await this.audit(req.user.sub, body.isActive ? 'USER_REACTIVATED' : 'USER_SUSPENDED', 'User', id);
+    return { id: updated.id, isActive: updated.isActive };
+  }
+
+  @UseGuards(AuthGuard)
+  @Get('admin/communities/recent')
+  async recentCommunityPosts(@Req() req: any) {
+    this.admin(req.user, false, 'communities.moderate');
+    return this.db.communityPost.findMany({
+      include: { community: { select: { id: true, name: true } }, author: { select: { id: true, username: true } } },
+      orderBy: { createdAt: 'desc' }, take: 100
+    });
+  }
+
+  @UseGuards(AuthGuard)
+  @Delete('admin/communities/posts/:id')
+  async removeCommunityPost(@Req() req: any, @Param('id') id: string) {
+    this.admin(req.user, false, 'communities.moderate');
+    const post = await this.db.communityPost.findUnique({ where: { id } });
+    if (!post) throw new NotFoundException('Community post not found');
+    await this.db.communityPost.delete({ where: { id } });
+    await this.audit(req.user.sub, 'COMMUNITY_POST_REMOVED', 'CommunityPost', id);
+    await this.db.notification.create({ data: {
+      userId: post.authorId, title: 'Community content moderated',
+      body: 'One of your community posts was removed by the moderation team.'
+    }});
+    return { removed: true };
+  }
+
+  @UseGuards(AuthGuard)
+  @Post('admin/notifications/broadcast')
+  async broadcastNotification(@Req() req: any, @Body() body: any) {
+    this.admin(req.user, false, 'notifications.send');
+    const title = String(body.title || '').trim().slice(0, 120);
+    const message = String(body.body || '').trim().slice(0, 1000);
+    const target = body.target === 'CREATORS' ? 'CREATORS' : body.target === 'USERS' ? 'USERS' : 'ALL';
+    if (!title || !message) throw new BadRequestException('Title and message are required');
+    const where: any = { isActive: true };
+    if (target === 'CREATORS') where.role = 'CREATOR';
+    if (target === 'USERS') where.role = 'USER';
+    const recipients = await this.db.user.findMany({ where, select: { id: true } });
+    if (!recipients.length) return { sent: 0 };
+    const result = await this.db.notification.createMany({
+      data: recipients.map((u: {id:string}) => ({ userId: u.id, title, body: message }))
+    });
+    await this.audit(req.user.sub, 'NOTIFICATION_BROADCAST', 'Notification', target, { sent: result.count, title });
+    return { sent: result.count, target };
+  }
+
   @UseGuards(AuthGuard)
   @Get('admin/audit-logs')
   async auditLogs(@Req() req: any) {
-    this.admin(req.user);
+    this.admin(req.user, false, 'audit.view');
     return this.db.auditLog.findMany({
       include: { actor: { select: { username: true } } }, orderBy: { createdAt: 'desc' }, take: 100
     });

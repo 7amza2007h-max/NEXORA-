@@ -70,6 +70,7 @@ model User {
   featureItems        FeatureItem[]       @relation("featureCreator")
   featureMemberships  FeatureItemMember[]
   creatorApplication  CreatorApplication?
+  adminPermissions    AdminPermission[]
 }
 
 model Profile {
@@ -392,4 +393,55 @@ model CreatorApplication {
   reviewedAt  DateTime?
   updatedAt   DateTime  @updatedAt
   user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+
+model AdminPermission {
+  id         String   @id @default(cuid())
+  userId     String
+  permission String
+  grantedBy  String
+  grantedAt  DateTime @default(now())
+  revokedAt  DateTime?
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@unique([userId, permission])
+  @@index([userId, revokedAt])
+}
+
+model PlatformModule {
+  id                String   @id @default(cuid())
+  key               String   @unique
+  name              String
+  description       String?  @db.VarChar(1200)
+  externalUrl       String?
+  icon              String   @default("✧")
+  isCustom          Boolean  @default(false)
+  enabled           Boolean  @default(true)
+  visible           Boolean  @default(true)
+  allowedRoles      String   @default("GUEST,USER,CREATOR,ADMIN,OWNER")
+  sortOrder         Int      @default(0)
+  maintenanceMessage String?
+  updatedAt         DateTime @updatedAt
+}
+
+
+model OAuthState {
+  id          String   @id @default(cuid())
+  state       String   @unique
+  provider    String
+  codeVerifier String
+  intent      String
+  userId      String?
+  expiresAt   DateTime
+  createdAt   DateTime @default(now())
+  @@index([expiresAt])
+}
+
+model SessionTicket {
+  id        String   @id @default(cuid())
+  ticket    String   @unique
+  userId    String
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  @@index([expiresAt])
 }

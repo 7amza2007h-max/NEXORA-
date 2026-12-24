@@ -1,7 +1,7 @@
 {
   "name": "nexora",
   "private": true,
-  "version": "0.7.0",
+  "version": "0.8.0",
   "scripts": {
     "dev": "concurrently \"npm:dev:web\" \"npm:dev:api\"",
     "dev:web": "npm --prefix apps/web run dev",
@@ -9,7 +9,10 @@
     "db:generate": "npm --prefix apps/api run prisma:generate",
     "db:push": "npm --prefix apps/api run prisma:push",
     "db:studio": "npm --prefix apps/api run prisma:studio",
-    "db:seed": "npm --prefix apps/api run db:seed"
+    "db:seed": "npm --prefix apps/api run db:seed",
+    "build:web": "npm --prefix apps/web run build",
+    "build:api": "npm --prefix apps/api run build",
+    "test:api": "npm --prefix apps/api run test"
   },
   "devDependencies": {
     "concurrently": "^9.1.2"

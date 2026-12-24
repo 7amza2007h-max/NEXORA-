@@ -7,6 +7,8 @@ import { AuthService } from './auth.service';
 import { GamesController } from './games.controller';
 import { PlatformController } from './platform.controller';
 import { PrismaService } from './prisma.service';
+import { ModuleAccessGuard } from './module-access.guard';
+import { AdminStaffController, ModuleManagementController, PublicModulesController } from './module-management.controller';
 
 function jwtSecret() {
   const s = process.env.JWT_SECRET;
@@ -17,7 +19,7 @@ function jwtSecret() {
 @Controller()
 class HealthController {
   @Get('health') health() {
-    return { status: 'ok', service: 'nexora-api', version: '0.4.0', timestamp: new Date().toISOString() };
+    return { status: 'ok', service: 'nexora-api', version: '0.8.0', timestamp: new Date().toISOString() };
   }
 }
 
@@ -26,7 +28,7 @@ class HealthController {
     secret: jwtSecret(),
     signOptions: { expiresIn: '7d' }
   })],
-  controllers: [HealthController, AuthController, GamesController, PlatformController, CreatorApplicationController],
-  providers: [PrismaService, AuthService]
+  controllers: [HealthController, AuthController, GamesController, PlatformController, CreatorApplicationController, PublicModulesController, ModuleManagementController, AdminStaffController],
+  providers: [PrismaService, AuthService, ModuleAccessGuard]
 })
 export class AppModule {}
