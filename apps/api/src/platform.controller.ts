@@ -6,6 +6,7 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import { diskStorage } from 'multer';
 import { extname, join } from 'path';
+import type { Prisma } from '@prisma/client';
 import { mkdirSync } from 'fs';
 import { randomUUID } from 'crypto';
 import { AuthGuard } from './auth.guard';
@@ -270,11 +271,18 @@ export class PlatformController {
   @Get('zom-shorts')
   async shorts(@Req() req: any, @Query('moderation') moderation?: string) {
     const canModerate = ADMIN_ROLES.includes(req.user.role);
-    const where = moderation === 'true' && canModerate
-      ? {}
-      : req.user.role === 'CREATOR'
-        ? { OR: [{ status: 'PUBLISHED' }, { creatorId: req.user.sub }] }
-        : { status: 'PUBLISHED' };
+    const where: Prisma.ZomShortWhereInput = {};
+
+if (!(moderation === 'true' && canModerate)) {
+  if (req.user.role === 'CREATOR') {
+    where.OR = [
+      { status: 'PUBLISHED' },
+      { creatorId: req.user.sub }
+    ];
+  } else {
+    where.status = 'PUBLISHED';
+  }
+}
     return this.db.zomShort.findMany({
       where,
       include: { creator: { select: { id: true, username: true, profile: true } }, game: true, _count: { select: { likes: true } } },
