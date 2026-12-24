@@ -115,7 +115,13 @@ export default function Home() {
       return config.enabled && config.visible && String(config.allowedRoles || 'GUEST,USER,CREATOR,ADMIN,OWNER').split(',').includes(role);
     }).map(([name,icon], index) => {
       const config = modules.find((m:any) => m.key === sectionModuleKeys[name]);
-      return { name, icon, label: config?.name || name, order: Number.isFinite(config?.sortOrder) ? config.sortOrder : index };
+      const configuredOrder = config?.sortOrder;
+      return {
+        name,
+        icon,
+        label: config?.name || name,
+        order: typeof configuredOrder === 'number' && Number.isFinite(configuredOrder) ? configuredOrder : index
+      };
     }).sort((a,b)=>a.order-b.order);
     const extra:any[] = [];
     if (user && ['OWNER','ADMIN'].includes(user.role)) {
