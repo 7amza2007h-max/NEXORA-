@@ -7,24 +7,51 @@ import { AppModule } from './app.module';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
+
   app.setGlobalPrefix('api');
-  const allowedOrigins = [
-    'http://localhost:3000',
-    'https://localhost',
-    'capacitor://localhost',
-    process.env.WEB_ORIGIN
-  ].filter((value): value is string => Boolean(value));
+
+  const normalizeOrigin = (value?: string) =>
+    value?.trim().replace(/\/+$/, '');
+
+  const allowedOrigins = new Set<string>(
+    [
+      'http://localhost:3000',
+      'https://localhost',
+      'capacitor://localhost',
+      'https://nexora-8wo.pages.dev',
+      normalizeOrigin(process.env.WEB_ORIGIN)
+    ].filter((value): value is string => Boolean(value))
+  );
+
   app.enableCors({
     origin: (origin, callback) => {
-      if (!origin || allowedOrigins.includes(origin)) return callback(null, true);
-      return callback(new Error('Origin not allowed by NEXORA API'));
+      const normalized = normalizeOrigin(origin);
+
+      if (!normalized || allowedOrigins.has(normalized)) {
+        return callback(null, true);
+      }
+
+      return callback(null, false);
     },
-    credentials: true
+    credentials: true,
+    methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization'],
+    optionsSuccessStatus: 204
   });
-  app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
-  app.useStaticAssets(join(process.cwd(), 'uploads'), { prefix: '/uploads/' });
- const port = Number(process.env.PORT ?? 3000);
+
+  app.useGlobalPipes(
+    new ValidationPipe({ whitelist: true, transform: true })
+  );
+
+  app.useStaticAssets(join(process.cwd(), 'uploads'), {
+    prefix: '/uploads/'
+  });
+
+  const port = Number(process.env.PORT || process.env.API_PORT || 4000);
+
   await app.listen(port);
+
   console.log(`NEXORA API running at http://localhost:${port}/api`);
 }
+
 bootstrap();
