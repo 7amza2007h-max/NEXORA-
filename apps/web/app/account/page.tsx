@@ -1,18 +1,18 @@
 'use client';
-import Script from 'next/script';
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 
-const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api';
-const GOOGLE_CLIENT_ID = (process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID ?? '').trim();
+import { API, TOKEN_KEY, send } from '../lib/api';
+import GoogleButton from '../google-button';
 export default function AccountPage() {
   const [mode,setMode]=useState<'login'|'register'>('register');
   const [username,setUsername]=useState(''); const [email,setEmail]=useState(''); const [password,setPassword]=useState('');
   const [message,setMessage]=useState(''); const [busy,setBusy]=useState(false);
+  const [resetToken,setResetToken]=useState('');
 
   async function storeSession(data:any) {
     if (!data?.accessToken) throw new Error('The server did not create a session.');
-    window.localStorage.setItem('nexora_access_token',data.accessToken);
+    window.localStorage.setItem(TOKEN_KEY,data.accessToken);
     window.location.href='/';
   }
   async function submit(e:FormEvent) {
@@ -25,21 +25,22 @@ export default function AccountPage() {
     } catch(err:any) { setMessage(err.message||'Something went wrong'); }
     finally { setBusy(false); }
   }
-  async function handleGoogleCredential(response:any) {
+  async function handleGoogleCredential(credential:string) {
     setBusy(true); setMessage('');
-    try {
-      const r=await fetch(`${API}/auth/google`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({credential:response.credential})});
-      const data=await r.json(); if(!r.ok) throw new Error(data.message||'Google sign-in failed');
-      await storeSession(data);
-    } catch(e:any) { setMessage(e.message||'Google sign-in failed'); setBusy(false); }
+    try { await storeSession(await send('/auth/google','','POST',{credential})); }
+    catch(e:any) { setMessage(e.message||'Google sign-in failed'); setBusy(false); }
   }
-  function initGoogle() {
-    const google=(window as any).google;
-    const target=document.getElementById('google-signin');
-    if (!google?.accounts?.id || !target || !GOOGLE_CLIENT_ID) return;
-    target.innerHTML='';
-    google.accounts.id.initialize({client_id:GOOGLE_CLIENT_ID,callback:handleGoogleCredential});
-    google.accounts.id.renderButton(target,{theme:'filled_black',size:'large',shape:'pill',text:'continue_with',width:320});
+  async function forgot() {
+    if (!email) { setMessage('Enter your email first, then choose "Forgot password".'); return; }
+    setBusy(true); setMessage('');
+    try { await send('/auth/password/forgot','','POST',{email}); setMessage('If an account exists for this email, a reset link has been sent.'); }
+    catch(e:any) { setMessage(e.message); }
+    finally { setBusy(false); }
+  }
+  async function reset(e:FormEvent) {
+    e.preventDefault(); setBusy(true); setMessage('');
+    try { await storeSession(await send('/auth/password/reset','','POST',{token:resetToken,password})); }
+    catch(err:any) { setMessage(err.message); setBusy(false); }
   }
 
   useEffect(()=>{
@@ -47,6 +48,10 @@ export default function AccountPage() {
     const fragment=new URLSearchParams(window.location.hash.replace(/^#/, ''));
     const ticket=fragment.get('session_ticket');
     const oauthError=params.get('oauth_error');
+    const verify=fragment.get('verify_token'), recovery=fragment.get('reset_token');
+    if (verify || recovery) history.replaceState({},'',location.pathname); // keep one-time tokens out of history
+    if (recovery) setResetToken(recovery);
+    if (verify) send('/auth/verify-email','','POST',{token:verify}).then(()=>setMessage('Email verified.')).catch((e:any)=>setMessage(e.message));
     if(ticket) {
       setBusy(true);
       fetch(`${API}/auth/session/exchange`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ticket})})
@@ -62,14 +67,16 @@ export default function AccountPage() {
   },[]);
 
   return <main className="account-shell">
-    {GOOGLE_CLIENT_ID&&<Script src="https://accounts.google.com/gsi/client" strategy="afterInteractive" onLoad={initGoogle}/>}
     <a className="back" href="/">← Back to NEXORA</a><section className="account-card">
       <div className="brand-mark account-mark">N</div><span className="eyebrow">YOUR GAMING IDENTITY</span>
       <h1>{mode==='register'?'Join NEXORA':'Welcome back'}</h1><p>Create one account for your gaming universe.</p>
+      {resetToken ? <form onSubmit={reset}>
+        <label>New password<input required minLength={8} maxLength={72} type="password" autoComplete="new-password" value={password} onChange={e=>setPassword(e.target.value)}/></label>
+        <button className="primary account-submit" disabled={busy}>Set new password</button>
+      </form> : <>
       <div className="switch"><button type="button" className={mode==='register'?'selected':''} onClick={()=>setMode('register')}>Create account</button><button type="button" className={mode==='login'?'selected':''} onClick={()=>setMode('login')}>Log in</button></div>
       <div style={{display:'grid',gap:12,marginBottom:18}}>
-        <div id="google-signin" style={{display:'flex',justifyContent:'center',minHeight:42}}/>
-        {!GOOGLE_CLIENT_ID&&<small className="account-note">Google sign-in will appear after NEXT_PUBLIC_GOOGLE_CLIENT_ID is configured.</small>}
+        <GoogleButton onCredential={handleGoogleCredential}/>
         <button type="button" className="ghost" disabled={busy} onClick={()=>{window.location.href=`${API}/auth/kick/login`;}}>Continue with Kick</button>
       </div>
       <div className="muted" style={{textAlign:'center',fontSize:11,margin:'8px 0'}}>or use email</div>
@@ -77,8 +84,10 @@ export default function AccountPage() {
         {mode==='register'&&<label>Username<input required minLength={3} maxLength={24} value={username} onChange={e=>setUsername(e.target.value)} placeholder="Your gamer tag"/></label>}
         <label>Email<input required type="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="you@example.com"/></label>
         <label>Password<input required minLength={8} type="password" value={password} onChange={e=>setPassword(e.target.value)} placeholder="At least 8 characters"/></label>
+        {mode==='login'&&<button type="button" className="link-button" disabled={busy} onClick={forgot}>Forgot password?</button>}
         <button className="primary account-submit" disabled={busy}>{busy?'Please wait…':mode==='register'?'Create my account':'Log in'}</button>
       </form>
+      </>}
       {message&&<div className="account-message">{message}</div>}
       <small className="account-note">For Streamer applications, linking a verified Kick account is mandatory.</small>
     </section>

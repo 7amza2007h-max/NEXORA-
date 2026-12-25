@@ -72,6 +72,9 @@ model User {
   featureMemberships  FeatureItemMember[]
   creatorApplication  CreatorApplication?
   adminPermissions    AdminPermission[]
+  emailVerifiedAt     DateTime?
+  sessionVersion      Int                 @default(0)
+  emailTokens         EmailToken[]
 }
 
 model Profile {
@@ -110,6 +113,7 @@ model UserGame {
   user     User    @relation(fields: [userId], references: [id], onDelete: Cascade)
   game     Game    @relation(fields: [gameId], references: [id], onDelete: Cascade)
   @@unique([userId, gameId])
+  @@index([gameId])
 }
 
 model Follow {
@@ -203,6 +207,8 @@ model TournamentMatch {
   scoreB       Int?
   status       String      @default("SCHEDULED")
   tournament   Tournament @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  position     Int         @default(0)
+  @@index([tournamentId, round, position])
 }
 
 model ZomShort {
@@ -220,6 +226,7 @@ model ZomShort {
   game             Game?         @relation(fields: [gameId], references: [id])
   likes            ZomShortLike[]
   @@index([status, createdAt])
+  @@index([creatorId, createdAt])
 }
 
 model ZomShortLike {
@@ -253,6 +260,7 @@ model CommunityMember {
   community   Community @relation(fields: [communityId], references: [id], onDelete: Cascade)
   user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   @@unique([communityId, userId])
+  @@index([userId])
 }
 
 model CommunityPost {
@@ -280,6 +288,7 @@ model ConversationMember {
   conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
   user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
   @@unique([conversationId, userId])
+  @@index([userId])
 }
 
 model Message {
@@ -323,6 +332,10 @@ model Stream {
   isLive      Boolean  @default(false)
   updatedAt   DateTime @updatedAt
   creator     User     @relation(fields: [creatorId], references: [id], onDelete: Cascade)
+  source      String    @default("MANUAL")
+  eventAt     DateTime?
+  @@index([creatorId, source])
+  @@index([isLive])
 }
 
 model ConnectedAccount {
@@ -436,6 +449,7 @@ model OAuthState {
   expiresAt   DateTime
   createdAt   DateTime @default(now())
   @@index([expiresAt])
+  browserHash String?
 }
 
 model SessionTicket {
@@ -445,4 +459,22 @@ model SessionTicket {
   expiresAt DateTime
   createdAt DateTime @default(now())
   @@index([expiresAt])
+}
+
+model EmailToken {
+  id        String   @id @default(cuid())
+  userId    String
+  tokenHash String   @unique
+  purpose   String
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId, purpose])
+}
+
+model WebhookEvent {
+  id         String   @id
+  type       String
+  receivedAt DateTime @default(now())
+  @@index([receivedAt])
 }

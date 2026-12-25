@@ -7,6 +7,11 @@ import { AuthService } from './auth.service';
 import { GamesController } from './games.controller';
 import { PlatformController } from './platform.controller';
 import { PrismaService } from './prisma.service';
+import { ModulesCache } from './modules.cache';
+import { MailService } from './mail.service';
+import { KickService } from './kick.service';
+import { KickWebhookController } from './kick-webhook.controller';
+import { TournamentController } from './tournament.controller';
 import { ModuleAccessGuard } from './module-access.guard';
 import { AdminStaffController, ModuleManagementController, PublicModulesController } from './module-management.controller';
 
@@ -28,7 +33,7 @@ class HealthController {
     secret: jwtSecret(),
     signOptions: { expiresIn: '7d' }
   })],
-  controllers: [HealthController, AuthController, GamesController, PlatformController, CreatorApplicationController, PublicModulesController, ModuleManagementController, AdminStaffController],
-  providers: [PrismaService, AuthService, ModuleAccessGuard]
+  controllers: [HealthController, AuthController, GamesController, PlatformController, CreatorApplicationController, PublicModulesController, ModuleManagementController, AdminStaffController, KickWebhookController, TournamentController],
+  providers: [PrismaService, AuthService, ModuleAccessGuard, ModulesCache, MailService, KickService]
 })
 export class AppModule {}

@@ -8,6 +8,27 @@ const LanguageContext = createContext<LanguageContextValue | null>(null);
 
 /* UI-only dictionary. Usernames, game names, messages, clip titles and other user content are left unchanged. */
 const enToAr: Record<string, string> = {
+  'Verify my email': 'تأكيد بريدي الإلكتروني',
+  'Email verified': 'البريد مؤكد',
+  'Email verified.': 'تم تأكيد البريد.',
+  'Verification email sent.': 'أُرسلت رسالة التأكيد.',
+  'Change password': 'تغيير كلمة المرور',
+  'Current password': 'كلمة المرور الحالية',
+  'New password': 'كلمة المرور الجديدة',
+  'Set new password': 'تعيين كلمة مرور جديدة',
+  'Forgot password?': 'نسيت كلمة المرور؟',
+  'Unlink Google': 'فصل Google',
+  'Unlink Kick': 'فصل Kick',
+  'Refresh Kick events': 'تحديث أحداث Kick',
+  'Team name': 'اسم الفريق',
+  'Teams and bracket': 'الفرق وجدول المباريات',
+  'Start tournament and draw bracket': 'بدء البطولة وإجراء القرعة',
+  'Save result': 'حفظ النتيجة',
+  'Final': 'النهائي',
+  'Semi-final': 'نصف النهائي',
+  'Automatic from Kick': 'تلقائي من Kick',
+  'The bracket has not been drawn yet.': 'لم تُجرَ القرعة بعد.',
+  'If an account exists for this email, a reset link has been sent.': 'إذا كان هناك حساب بهذا البريد فقد أُرسل رابط الاستعادة.',
   'Home': 'الرئيسية',
   'My Profile': 'ملفي الشخصي',
   'Streamers': 'الستريمرز',
@@ -449,11 +470,13 @@ const arToEn = {
 const dictionaries: Record<Language, Record<string, string>> = { en: arToEn, ar: enToAr };
 const protectedSelectors = 'script,style,noscript,textarea,input,code,pre,[contenteditable="true"],[data-no-translate],.language-switcher,.profile-card,.user-pill,.side-foot,.avatar,.message-row p,.short-meta h3,.data-card h3,.data-card p,.review-row b';
 
+const sortedEntries: Partial<Record<Language, [string, string][]>> = {};
+
 function translateValue(value: string, language: Language): string {
   const dictionary = dictionaries[language];
   if (dictionary[value] !== undefined) return dictionary[value];
   let translated = value;
-  const entries = Object.entries(dictionary).sort((a, b) => b[0].length - a[0].length);
+  const entries = sortedEntries[language] ??= Object.entries(dictionary).sort((a, b) => b[0].length - a[0].length);
   for (const [source, target] of entries) {
     if (source.length < 3 || !translated.includes(source)) continue;
     const escaped = source.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

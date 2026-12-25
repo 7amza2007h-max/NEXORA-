@@ -81,6 +81,7 @@ async function main() {
         username,
         passwordHash,
         role: 'OWNER',
+        emailVerifiedAt: new Date(),
         profile: { create: {} },
         levels: { create: {} }
       }

@@ -20,23 +20,23 @@ export class AuthGuard implements CanActivate {
 
     const user = await this.db.user.findUnique({
       where: { id: token.sub },
-      include: { creatorProfile: { select: { status: true } } }
+      include: {
+        creatorProfile: { select: { status: true } },
+        adminPermissions: { where: { revokedAt: null }, select: { permission: true } }
+      }
     });
     if (!user || !user.isActive) throw new UnauthorizedException('Account is unavailable');
+    if ((token.v ?? 0) !== user.sessionVersion) throw new UnauthorizedException('Invalid or expired session');
 
     if (user.role === 'CREATOR' && user.creatorProfile?.status !== 'ACTIVE') {
       throw new ForbiddenException('Creator access is suspended or not approved.');
     }
 
-    const adminPermissions = user.role === 'OWNER' ? [] : await this.db.adminPermission.findMany({
-      where: { userId: user.id, revokedAt: null },
-      select: { permission: true }
-    });
     request.user = {
       sub: user.id,
       username: user.username,
       role: user.role,
-      adminPermissions: adminPermissions.map((x: { permission: string }) => x.permission)
+      adminPermissions: user.role === 'ADMIN' ? user.adminPermissions.map(x => x.permission) : []
     };
     return true;
   }

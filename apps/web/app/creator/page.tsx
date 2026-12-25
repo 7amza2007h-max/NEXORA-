@@ -28,6 +28,15 @@ export default function CreatorPage() {
     } catch { setMsg('سجّل الدخول أولاً، أو تأكد أن الخادم يعمل.'); }
   }, [call]);
   useEffect(() => { load(); }, [load]);
+  // Returning from Kick: the account that started the link confirms it.
+  useEffect(() => {
+    const token = new URLSearchParams(window.location.hash.slice(1)).get('kick_link');
+    if (!token) return;
+    window.history.replaceState({}, '', window.location.pathname);
+    call('/auth/kick/link/confirm', 'POST', { token })
+      .then((r: any) => { setMsg(r.eventsSubscribed ? 'تم ربط حساب Kick وتفعيل تحديث البث التلقائي.' : 'تم ربط حساب Kick، لكن تعذّر الاشتراك في الأحداث. أعد المحاولة من الإعدادات.'); return load(); })
+      .catch((e: any) => setMsg(e.message));
+  }, [call, load]);
 
   async function run(p: Promise<unknown>) {
     try { await p; setMsg('تم الحفظ'); await load(); } catch (e: any) { setMsg(e.message); }

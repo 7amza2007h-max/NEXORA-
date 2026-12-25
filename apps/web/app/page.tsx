@@ -1,12 +1,22 @@
 'use client';
 
 import type { FormEvent } from 'react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { API, TOKEN_KEY, peek, request } from './lib/api';
+import Effects from './effects';
+import SettingsPanel from './settings-panel';
+import TournamentBracket from './tournament-bracket';
+
+// Sections whose data is a single GET: these can be painted from cache while they refresh.
+const sectionPaths:Record<string,string> = {
+  'My Profile':'/me','Streamers':'/streamers','Live Now':'/live-now','Find Squad':'/squad-posts',
+  'Zom Short':'/zom-shorts','Tournaments':'/tournaments','Communities':'/communities','Messages':'/messages',
+  'Notifications':'/notifications','Game Radar':'/game-radar','Creator Dashboard':'/creator/overview'
+};
+const publicSections = ['Home','Games Library','Streamers','Live Now','Tournaments'];
 
 type User = { id:string; username:string; email:string; role:string; profile?:any; creatorProfile?:any; levels?:any; permissions?:any[]; adminPermissions?:any[]; connectedAccounts?:any[] };
 type Row = Record<string, any>;
-const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api';
-
 const baseSections = [
   ['Home','⌂'],['My Profile','◉'],['Streamers','◎'],['Live Now','●'],['Zom Short','▣'],
   ['Games Library','▦'],['Find Squad','♟'],['Messages','✉'],['Tournaments','♜'],
@@ -30,18 +40,23 @@ const featureKinds:Record<string,string> = {
   'Clip Battle':'CLIP_BATTLE','Stream Schedule':'STREAM_SCHEDULE'
 };
 
-async function request(path:string, token:string, options:RequestInit = {}) {
-  const headers = new Headers(options.headers || {});
-  if (token) headers.set('Authorization', `Bearer ${token}`);
-  if (options.body && !(options.body instanceof FormData)) headers.set('Content-Type','application/json');
-  const response = await fetch(`${API}${path}`, { ...options, headers });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(Array.isArray(data.message) ? data.message.join(', ') : (data.message || `Request failed (${response.status})`));
-  return data;
-}
-
 export default function Home() {
-  const [active,setActive] = useState('Home');
+  const [active,setActiveState] = useState('Home');
+  const [ready,setReady] = useState(false);
+  const [loading,setLoading] = useState(false);
+  const latest = useRef(0);
+  // The section lives in the URL, so refresh, the back button and shared links work.
+  const setActive = useCallback((name:string) => {
+    if (decodeURIComponent(window.location.hash.slice(1)) !== name) window.history.pushState(null,'',`#${encodeURIComponent(name)}`);
+    setData(null); setForm({}); setNotice(''); setActiveState(name);
+    window.scrollTo(0,0);
+  },[]);
+  useEffect(() => {
+    const read = () => { setData(null); setForm({}); setNotice(''); setActiveState(decodeURIComponent(window.location.hash.slice(1)) || 'Home'); };
+    read();
+    window.addEventListener('popstate',read);
+    return () => window.removeEventListener('popstate',read);
+  },[]);
   const [token,setToken] = useState('');
   const [user,setUser] = useState<User|null>(null);
   const [data,setData] = useState<any>(null);
@@ -54,9 +69,12 @@ export default function Home() {
   const [gameForm,setGameForm] = useState<any>({});
 
   useEffect(() => {
-    const t = window.localStorage.getItem('nexora_access_token') || '';
-    setToken(t);
-    if (t) request('/me',t).then(setUser).catch(() => { window.localStorage.removeItem('nexora_access_token'); setToken(''); });
+    const t = window.localStorage.getItem(TOKEN_KEY) || '';
+    setToken(t); setReady(true);
+    if (t) request('/me',t).then(setUser).catch((e:any) => {
+      // Only a rejected session signs the user out; a network failure keeps it.
+      if (e.status === 401) { window.localStorage.removeItem(TOKEN_KEY); setToken(''); }
+    });
     request('/games','').then(setGames).catch(() => {});
     request('/modules',t).then(setModules).catch(() => {});
   }, []);
@@ -66,8 +84,12 @@ export default function Home() {
   },[token]);
 
   const load = useCallback(async () => {
-    setNotice('');
-    if (!token && !['Home','Games Library','Streamers','Live Now','Tournaments'].includes(active)) { setData(null); return; }
+    if (!ready) return;
+    const turn = ++latest.current; // ignore responses for a section the user already left
+    if (!token && !publicSections.includes(active)) { setData(null); setLoading(false); return; }
+    const cached = sectionPaths[active] ? peek(sectionPaths[active],token) : undefined;
+    if (cached !== undefined) setData(cached);
+    setLoading(cached === undefined);
     try {
       let result:any = null;
       switch(active) {
@@ -100,9 +122,10 @@ export default function Home() {
           else result = { message:'This workspace is ready for the next feature module.' };
           break;
       }
-      setData(result);
-    } catch(e:any) { setData(null); setNotice(e.message || 'Could not load this section'); }
-  },[active,token,call]);
+      if (turn === latest.current) setData(result);
+    } catch(e:any) { if (turn === latest.current) { setData(null); setNotice(e.message || 'Could not load this section'); } }
+    finally { if (turn === latest.current) setLoading(false); }
+  },[active,token,call,ready]);
 
   useEffect(() => { load(); },[load]);
 
@@ -180,7 +203,7 @@ export default function Home() {
     } catch(e:any) { setNotice(e.message || 'Upload failed'); }
   }
   function logout() {
-    window.localStorage.removeItem('nexora_access_token'); setToken(''); setUser(null); setData(null); setActive('Home');
+    window.localStorage.removeItem(TOKEN_KEY); setToken(''); setUser(null); setActive('Home');
   }
 
   const customModule = active.startsWith('custom:') ? modules.find((m:any)=>m.key===active.slice(7)) : null;
@@ -189,11 +212,11 @@ export default function Home() {
   const isCreator = !!user && user.role === 'CREATOR' && user.creatorProfile?.status === 'ACTIVE';
   const canUploadShort = !!user && (['ADMIN','OWNER'].includes(user.role) || (user.role === 'CREATOR' && user.creatorProfile?.status === 'ACTIVE'));
 
-  return <main className="shell">
+  return <><Effects/><main className="shell">
     <aside className="sidebar">
       <a href="/" className="brand"><div className="brand-mark"><img src="/nexora-emblem.png" alt="NEXORA emblem"/></div><div><b>NEXORA</b><small>GAMING HUB</small></div></a>
       <div className="nav-label">PLATFORM</div>
-      <nav>{sections.map(({name,icon,label}:any)=><button key={name} onClick={()=>{setActive(name);setForm({});}} className={active===name?'nav active':'nav'}><span>{icon}</span>{label}</button>)}</nav>
+      <nav>{sections.map(({name,icon,label}:any)=><button key={name} onClick={()=>setActive(name)} aria-current={active===name?'page':undefined} className={active===name?'nav active':'nav'}><span>{icon}</span>{label}</button>)}</nav>
       <div className="side-foot"><span className="pulse"/> {user ? `${user.username} · ${user.role}` : 'Guest mode'} </div>
     </aside>
     <section className="content">
@@ -206,6 +229,8 @@ export default function Home() {
       </header>
 
       {notice && <div className="notice" role="status">{notice}</div>}
+      {loading && <div className="loading-bar" role="progressbar" aria-label="Loading"/>}
+      <div className="page" key={active}>
 
       {active==='Home' && <HomePanel user={user} apiState={data?.status || 'Checking'} onOpen={setActive}/>}
        {active==='My Profile' && <ProfilePanel user={user} data={data} games={games} gameForm={gameForm} setGameForm={setGameForm} form={form} update={update} onSave={()=>action('/me/profile','PATCH',form,'Profile updated')} onAddGame={()=>action('/me/games','POST',gameForm,'Game profile saved')} onApplyCreator={()=>{window.location.href='/creator'}}/>}
@@ -213,7 +238,7 @@ export default function Home() {
       {(active==='Streamers'||active==='Live Now') && <StreamersPanel rows={Array.isArray(data)?data:[]} liveOnly={active==='Live Now'} canFollow={!!user} onFollow={(id:string)=>action(`/follows/${id}`,'POST',undefined,'Streamer followed')}/>}
       {active==='Find Squad' && <SquadPanel rows={Array.isArray(data)?data:[]} games={games} form={form} update={update} onCreate={()=>action('/squad-posts','POST',form,'Squad post created')}/>}
       {active==='Zom Short' && <ShortsPanel rows={Array.isArray(data)?data:[]} canUpload={canUploadShort} games={games} form={form} update={update} file={uploadFile} setFile={setUploadFile} onSubmit={uploadAndCreateShort} onLike={(id:string)=>action(`/zom-shorts/${id}/like`,'POST',undefined,'Like updated')}/>}
-      {active==='Tournaments' && <TournamentsPanel rows={Array.isArray(data)?data:[]} games={games} form={form} update={update} canCreate={isAdmin || (!!user && user.role==='CREATOR' && !!user.permissions?.some((p:any)=>p.permission==='create_tournament'))} canJoin={!!user} onCreate={()=>action('/tournaments','POST',form,'Tournament submitted')} onJoin={(id:string)=>action(`/tournaments/${id}/teams`,'POST',{name:form.teamName || `${user?.username || 'My'} Team`},'Team registered')}/>}
+      {active==='Tournaments' && <TournamentsPanel token={token} userId={user?.id} isAdmin={isAdmin} onChanged={load} rows={Array.isArray(data)?data:[]} games={games} form={form} update={update} canCreate={isAdmin || (!!user && user.role==='CREATOR' && !!user.permissions?.some((p:any)=>p.permission==='create_tournament'))} canJoin={!!user} onCreate={()=>action('/tournaments','POST',form,'Tournament submitted')} onJoin={(id:string)=>action(`/tournaments/${id}/teams`,'POST',{name:form.teamName || `${user?.username || 'My'} Team`},'Team registered')}/>}
        {active==='Communities' && <CommunitiesPanel rows={Array.isArray(data)?data:[]} token={token} form={form} update={update} onCreate={()=>action('/communities','POST',form,'Community created')} onJoin={(id:string)=>action(`/communities/${id}/join`,'POST',{},'Joined community')}/>}
       {active==='Messages' && <MessagesPanel rows={Array.isArray(data)?data:[]} form={form} update={update} searchResults={searchResults} onSearch={searchUsers} onSend={()=>action('/messages','POST',form,'Message sent')}/>}
       {active==='Notifications' && <NotificationsPanel rows={Array.isArray(data)?data:[]} onRead={(id:string)=>action(`/notifications/${id}/read`,'PATCH',{},'Notification marked read')}/>}
@@ -226,12 +251,12 @@ export default function Home() {
       )} onCreate={()=>action(`/feature-items/${featureKinds[active]}`,'POST',form,`${active} item created`)} onJoin={(id:string)=>action(`/feature-items/${id}/join`,'POST',{},'Joined successfully')}/>}
       {active==='Game Radar' && <GameRadarPanel rows={Array.isArray(data)?data:[]}/>}
       {active==='Gamer Match' && <GamerMatchPanel rows={Array.isArray(data)?data:[]} games={games} onSearch={searchMatches}/>}
-      {active==='Settings' && <AccountSettingsPanel user={user} onLinkKick={startKickLink}/ >}
+      {active==='Settings' && <SettingsPanel user={user} token={token} onLinkKick={startKickLink} onToken={setToken} onChanged={()=>request('/me',window.localStorage.getItem(TOKEN_KEY)||'').then(setUser).catch(()=>{})}/>}
       {customModule && <CustomModulePanel module={customModule}/>}
-      {notice && <div className="notice bottom-notice">{notice}</div>}
+      </div>
       <footer><span>© 2026 NEXORA Gaming Hub</span><span>NEXORA GAMING NETWORK · v0.8.0</span></footer>
     </section>
-  </main>;
+  </main></>;
 }
 
 function CustomModulePanel({module}:any) {
@@ -301,11 +326,13 @@ function ShortsPanel({rows,canUpload,games,form,update,file,setFile,onSubmit,onL
     <div className="short-grid">{rows.map((r:any)=><article className="short-card" key={r.id}><div className="short-media">{r.mediaUrl?.match(/\.(mp4|webm)(\?|$)/i)?<video src={r.mediaUrl} controls playsInline/>:<a href={r.mediaUrl} target="_blank">Open clip ↗</a>}</div><div className="short-meta"><b>@{r.creator?.username||'Creator'}</b><span>{r.game?.name||'Gaming'} · {r.sourcePlatform||'Source not specified'}</span><h3>{r.title}</h3>{r.sourceUrl&&<a href={r.sourceUrl} target="_blank">Original clip ↗</a>}<button className="ghost full" onClick={()=>onLike(r.id)}>♡ Like · {r._count?.likes||0}</button></div></article>)}</div>
   </>;
 }
-function TournamentsPanel({rows,games,form,update,onCreate,onJoin,canCreate,canJoin}:any) {
+function TournamentsPanel({rows,games,form,update,onCreate,onJoin,canCreate,canJoin,token,userId,isAdmin,onChanged}:any) {
+  const [open,setOpen]=useState('');
   return <><PanelTitle eyebrow="COMPETITIVE PLAY" title="Tournaments" desc="Browse approved events. Creator-organized events remain pending until reviewed."/>
     {canCreate ? <div className="form-card"><h3>Submit a tournament</h3><div className="form-grid"><label>Title<input value={form.title||''} onChange={e=>update('title',e.target.value)} placeholder="NEXORA weekly cup"/></label><label>Game<select value={form.gameId||''} onChange={e=>update('gameId',e.target.value)}><option value="">Choose game</option>{games.map((g:any)=><option value={g.id} key={g.id}>{g.name}</option>)}</select></label><label>Maximum teams<input type="number" min="2" max="256" value={form.maxTeams||16} onChange={e=>update('maxTeams',Number(e.target.value))}/></label><label>Start date<input type="datetime-local" value={form.startsAt||''} onChange={e=>update('startsAt',e.target.value)}/></label></div><label>Description<textarea value={form.description||''} onChange={e=>update('description',e.target.value)} placeholder="Rules, format and requirements"/></label><button className="primary" onClick={onCreate}>Submit tournament</button><small className="muted">Creator submissions are sent for admin review before publication.</small></div> : <div className="notice">Tournament creation is restricted. A platform Owner can grant a creator the create_tournament permission.</div>}
-    <div className="list-grid">{rows.map((r:any)=><div className="data-card" key={r.id}><span className="status">{r.status}</span><h3>{r.title}</h3><p>{r.game?.name} · {r._count?.teams||0}/{r.maxTeams} teams</p><small>Organizer: @{r.organizer?.username||'NEXORA'}</small>{canJoin&&<button className="ghost full" onClick={()=>onJoin(r.id)}>Register a team</button>}</div>)}</div>
+    <div className="list-grid">{rows.map((r:any)=><div className="data-card" key={r.id}><span className="status">{r.status}</span><h3>{r.title}</h3><p>{r.game?.name} · {r._count?.teams||0}/{r.maxTeams} teams</p><small>Organizer: @{r.organizer?.username||'NEXORA'}</small>{canJoin&&r.status==='APPROVED'&&<><input className="team-name" aria-label="Team name" placeholder="Team name" value={form.teamName||''} onChange={e=>update('teamName',e.target.value)}/><button className="ghost full" onClick={()=>onJoin(r.id)}>Register a team</button></>}<button className="ghost full" onClick={()=>setOpen(r.id)}>Teams and bracket</button></div>)}</div>
     {!rows.length&&<Empty>No approved tournaments are available right now.</Empty>}
+    {open&&<TournamentBracket id={open} token={token} canManage={(t:any)=>isAdmin||t.organizerId===userId} onClose={()=>setOpen('')} onChanged={onChanged}/>}
   </>;
 }
 function CommunitiesPanel({rows,token,form,update,onCreate,onJoin}:any) {
@@ -345,8 +372,8 @@ function CreatorPanel({data,form,update,onGo,onSaveStream,onToggleLive}:any) {
   const perms = (data?.permissions||[]).filter((p:any)=>!p.revokedAt).map((p:any)=>p.permission);
   return <><PanelTitle eyebrow="CREATOR WORKSPACE" title="Creator Dashboard" desc="Manage creator presence, streaming links, clips and delegated abilities."/>
     <div className="stats-grid"><Stat label="Followers" value={data?.followerCount??0}/><Stat label="My clips" value={data?.shortCount??0}/><Stat label="My tournaments" value={data?.tournamentCount??0}/></div>
-    <div className="form-card"><h3>My stream link</h3><p className="muted">Add a public HTTPS link to your Twitch, Kick or YouTube channel. Live status is manually controlled until official OAuth/webhook integration is configured.</p><div className="form-grid"><label>Platform<select value={form.platform||'Twitch'} onChange={e=>update('platform',e.target.value)}><option>Twitch</option><option>Kick</option><option>YouTube</option></select></label><label>Stream title<input value={form.title||''} onChange={e=>update('title',e.target.value)} placeholder="Playing ranked tonight"/></label><label>Game<input value={form.gameName||''} onChange={e=>update('gameName',e.target.value)} placeholder="Valorant"/></label><label>Channel URL<input value={form.streamUrl||''} onChange={e=>update('streamUrl',e.target.value)} placeholder="https://..."/></label></div><button className="primary" onClick={onSaveStream}>Save stream link</button>
-      {(data?.streams||[]).map((st:any)=><div className="review-row" key={st.id}><div><b>{st.platform} · {st.title}</b><small>{st.gameName||'Gaming'} · {st.isLive?'Marked live':'Offline'}</small><a href={st.streamUrl} target="_blank">Open channel ↗</a></div><button className="ghost compact" onClick={()=>onToggleLive(st.id,!st.isLive)}>{st.isLive?'Set offline':'Mark live'}</button></div>)}
+    <div className="form-card"><h3>My stream link</h3><p className="muted">Add a public HTTPS link to your Twitch, Kick or YouTube channel. Kick channels update their live status automatically after you link Kick; other platforms are switched manually.</p><div className="form-grid"><label>Platform<select value={form.platform||'Twitch'} onChange={e=>update('platform',e.target.value)}><option>Twitch</option><option>Kick</option><option>YouTube</option></select></label><label>Stream title<input value={form.title||''} onChange={e=>update('title',e.target.value)} placeholder="Playing ranked tonight"/></label><label>Game<input value={form.gameName||''} onChange={e=>update('gameName',e.target.value)} placeholder="Valorant"/></label><label>Channel URL<input value={form.streamUrl||''} onChange={e=>update('streamUrl',e.target.value)} placeholder="https://..."/></label></div><button className="primary" onClick={onSaveStream}>Save stream link</button>
+      {(data?.streams||[]).map((st:any)=><div className="review-row" key={st.id}><div><b>{st.platform} · {st.title}</b><small>{st.gameName||'Gaming'} · {st.isLive?'Marked live':'Offline'}</small><a href={st.streamUrl} target="_blank">Open channel ↗</a></div>{st.source==='KICK'?<span className="status">Automatic from Kick</span>:<button className="ghost compact" onClick={()=>onToggleLive(st.id,!st.isLive)}>{st.isLive?'Set offline':'Mark live'}</button>}</div>)}
     </div>
     <div className="form-card"><h3>Creator permissions</h3><div className="permission-tags">{perms.length?perms.map((p:string)=><span className="status" key={p}>{p}</span>):<small className="muted">No additional permissions have been granted yet.</small>}</div><p className="muted">Tournament creation appears here only when the Owner grants create_tournament.</p><button className="primary" onClick={()=>onGo('Zom Short')}>Manage Zom Short</button>{perms.includes('create_tournament')&&<button className="ghost" onClick={()=>onGo('Tournaments')}>Create tournament</button>}<button className="ghost" onClick={()=>onGo('Tournaments')}>Open tournaments</button></div>
     <div className="admin-section"><h3>My recent clips</h3>{(data?.ownShorts||[]).map((x:any)=><div className="review-row" key={x.id}><b>{x.title}</b><span className="status">{x.status}</span></div>)}{!data?.ownShorts?.length&&<Empty>No clips submitted yet.</Empty>}</div>
@@ -372,7 +399,7 @@ function AdminPanel({data,token,ownerMode,adminPermissions,onReload,onNotice}:an
   const [newSectionKey,setNewSectionKey]=useState('');
   const [newSectionDescription,setNewSectionDescription]=useState('');
   const [newSectionUrl,setNewSectionUrl]=useState('');
-  const perms = ['users.view','users.suspend','creator_applications.review','tournaments.review','clips.review','communities.moderate','audit.view','notifications.send','streams.review'];
+  const perms = ['users.view','users.suspend','creator_applications.review','tournaments.review','clips.review','communities.moderate','audit.view','notifications.send'];
   const can=(p:string)=>ownerMode || adminPermissions.includes(p);
 
   useEffect(()=>{
@@ -517,23 +544,6 @@ function FeaturePanel({name,kind,rows,games,form,update,canCreate,loggedIn,onCre
     {name==='Gaming Market'&&<div className="notice">Listings are informational only. No checkout, payments or seller verification are active.</div>}
     <div className="list-grid">{rows.map((r:any)=><div className="data-card" key={r.id}><span className="status">{r.status}</span><h3>{r.title}</h3><p>{r.description}</p><small>By @{r.creator?.username} · {r.game?.name||name} · {r._count?.members||0} participants</small>{r.url&&<a className="live-link" href={r.url} target="_blank">Open link ↗</a>}{loggedIn&&<button className="ghost full" onClick={()=>onJoin(r.id)}>Join / Participate</button>}</div>)}</div>
     {!rows.length&&<Empty>No {name.toLowerCase()} items yet. Create the first one.</Empty>}
-  </>;
-}
-function AccountSettingsPanel({user,onLinkKick}:any) {
-  const linked = user?.connectedAccounts || [];
-  const kick = linked.find((x:any)=>x.provider==='KICK');
-  const google = linked.find((x:any)=>x.provider==='GOOGLE');
-  return <><PanelTitle eyebrow="ACCOUNT & SECURITY" title="Settings" desc="Review your NEXORA account and connected sign-in providers."/>
-    {!user?<div className="notice">Sign in to manage your account settings. <a href="/account">Open sign in ↗</a></div>:
-      <div className="list-grid">
-        <div className="data-card"><small>ACCOUNT</small><h3>@{user.username}</h3><p>{user.email}</p><span className="status">{user.role}</span></div>
-        <div className="data-card"><small>GOOGLE</small><h3>{google?'Connected':'Not connected'}</h3><p>{google?.displayName||'Google sign-in is not linked to this account.'}</p><span className="status">{google?'LINKED':'OPTIONAL'}</span></div>
-        <div className="data-card"><small>KICK</small><h3>{kick?'Verified and linked':'Not connected'}</h3><p>{kick?.displayName||'A verified Kick account is required before submitting a Streamer application.'}</p>
-          {kick?<span className="status">KICK VERIFIED</span>:<button className="primary full" onClick={onLinkKick}>Connect Kick account</button>}
-        </div>
-      </div>}
-    <div className="form-card"><h3>Streamer eligibility</h3><p className="muted">To apply to become a NEXORA Streamer, connect your own Kick account. NEXORA verifies the link using Kick OAuth; entering another channel URL alone is not enough.</p></div>
-    <div className="form-card"><h3>Language and display</h3><p className="muted">Use the floating language switcher at the bottom of the page to switch between Arabic and English. Your choice is saved in this browser.</p></div>
   </>;
 }
 function GameRadarPanel({rows}:any) {

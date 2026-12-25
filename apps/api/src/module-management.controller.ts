@@ -2,6 +2,7 @@ import { BadRequestException, Body, Controller, Get, Param, Patch, Post, Req, Us
 import { AuthGuard } from './auth.guard';
 import { randomUUID } from 'crypto';
 import { PrismaService } from './prisma.service';
+import { ModulesCache } from './modules.cache';
 
 const MODULES = [
   ['home','Home'],['my-profile','My Profile'],['streamers','Streamers'],['live-now','Live Now'],
@@ -19,39 +20,40 @@ const ADMIN_PERMISSIONS = [
   'clips.review','communities.moderate','audit.view','notifications.send'
 ] as const;
 
+async function ensureModules(db: PrismaService, cache: ModulesCache) {
+  const rows = await cache.all();
+  if (MODULES.every(([key]) => rows.some(r => r.key === key))) return rows;
+  await db.platformModule.createMany({
+    data: MODULES.map(([key, name], sortOrder) => ({ key, name, sortOrder })), skipDuplicates: true
+  });
+  cache.clear();
+  return cache.all();
+}
+
 @Controller('modules')
 export class PublicModulesController {
-  constructor(private db: PrismaService) {}
+  constructor(private db: PrismaService, private cache: ModulesCache) {}
   @Get()
   async list() {
-    await Promise.all(MODULES.map(([key, name], sortOrder) => this.db.platformModule.upsert({
-      where: { key },
-      create: { key, name, sortOrder },
-      update: {}
-    })));
-    // Module metadata is not private content. Return the settings so the frontend
-    // can hide sections correctly; ModuleAccessGuard enforces the same policy on API routes.
-    return this.db.platformModule.findMany({
-      orderBy: { sortOrder: 'asc' },
-      select: { key: true, name: true, description: true, externalUrl: true, icon: true, isCustom: true, enabled: true, visible: true, allowedRoles: true, sortOrder: true }
-    });
+    // Module metadata is not private content. ModuleAccessGuard enforces the same policy on API routes.
+    const rows = await ensureModules(this.db, this.cache);
+    return rows.map(({ key, name, description, externalUrl, icon, isCustom, enabled, visible, allowedRoles, sortOrder }) =>
+      ({ key, name, description, externalUrl, icon, isCustom, enabled, visible, allowedRoles, sortOrder }));
   }
 }
 
 @UseGuards(AuthGuard)
 @Controller('admin/modules')
 export class ModuleManagementController {
-  constructor(private db: PrismaService) {}
+  constructor(private db: PrismaService, private cache: ModulesCache) {}
   private owner(req: any) {
     if (req.user.role !== 'OWNER') throw new ForbiddenException('Owner access is required for module settings');
   }
   @Get()
   async list(@Req() req: any) {
     this.owner(req);
-    await Promise.all(MODULES.map(([key, name], sortOrder) => this.db.platformModule.upsert({
-      where: { key }, create: { key, name, sortOrder }, update: {}
-    })));
-    return this.db.platformModule.findMany({ orderBy: { sortOrder: 'asc' } });
+    this.cache.clear();
+    return ensureModules(this.db, this.cache);
   }
   @Post()
   async createCustom(@Req() req: any, @Body() body: any) {
@@ -84,6 +86,7 @@ export class ModuleManagementController {
         allowedRoles: roles.join(',')
       }
     });
+    this.cache.clear();
     await this.db.auditLog.create({
       data: { actorId: req.user.sub, action: 'CUSTOM_MODULE_CREATED', targetType: 'PlatformModule', targetId: key, details: JSON.stringify({ name }) }
     });
@@ -93,9 +96,7 @@ export class ModuleManagementController {
   @Patch(':key')
   async update(@Req() req: any, @Param('key') key: string, @Body() body: any) {
     this.owner(req);
-    const known = MODULES.find(x => x[0] === key);
-    if (!known) throw new BadRequestException('Unknown module key');
-    const data: any = {};
+        const data: any = {};
     if (typeof body.enabled === 'boolean') data.enabled = body.enabled;
     if (typeof body.visible === 'boolean') data.visible = body.visible;
     if (typeof body.name === 'string' && body.name.trim()) data.name = body.name.trim().slice(0, 60);
@@ -126,6 +127,7 @@ export class ModuleManagementController {
       throw new BadRequestException('Content fields can only be edited on custom sections');
     }
     const updated = await this.db.platformModule.update({ where: { key }, data });
+    this.cache.clear();
     await this.db.auditLog.create({ data: {
       actorId: req.user.sub, action: 'MODULE_SETTINGS_UPDATED', targetType: 'PlatformModule',
       targetId: key, details: JSON.stringify(data)
@@ -139,6 +141,7 @@ export class ModuleManagementController {
     const module = await this.db.platformModule.findUnique({ where: { key } });
     if (!module || !module.isCustom) throw new BadRequestException('Only custom sections can be deleted');
     await this.db.platformModule.delete({ where: { key } });
+    this.cache.clear();
     await this.db.auditLog.create({
       data: { actorId: req.user.sub, action: 'CUSTOM_MODULE_DELETED', targetType: 'PlatformModule', targetId: key }
     });

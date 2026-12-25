@@ -1,6 +1,7 @@
 import { CanActivate, ExecutionContext, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { PrismaService } from './prisma.service';
+import { ModulesCache } from './modules.cache';
 
 /**
  * Enforces module availability server-side. The matching API family is tied to
@@ -8,7 +9,7 @@ import { PrismaService } from './prisma.service';
  */
 @Injectable()
 export class ModuleAccessGuard implements CanActivate {
-  constructor(private db: PrismaService, private jwt: JwtService) {}
+  constructor(private db: PrismaService, private jwt: JwtService, private modules: ModulesCache) {}
 
   private moduleKey(path: string): string | null {
     const p = path.replace(/^\/api(?=\/)/, '');
@@ -79,7 +80,7 @@ export class ModuleAccessGuard implements CanActivate {
       }
     }
 
-    const module = await this.db.platformModule.findUnique({ where: { key } });
+    const module = (await this.modules.all()).find(m => m.key === key);
     if (!module) return true; // safe rollout default until the module table is initialized
     if (role === 'OWNER') return true; // Owner can recover a disabled or hidden module
     if (!module.enabled) {

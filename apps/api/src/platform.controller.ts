@@ -1,16 +1,18 @@
 import {
   BadRequestException, ConflictException, Controller, Delete, ForbiddenException,
   Get, NotFoundException, Param, Patch, Post, Body, Query, Req, UseGuards,
-  UploadedFile, UseInterceptors
+  UploadedFile, UseInterceptors, ServiceUnavailableException
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { diskStorage } from 'multer';
-import { extname, join } from 'path';
+import { join } from 'path';
 import { ContentStatus, type Prisma } from '@prisma/client';
 import { mkdirSync } from 'fs';
 import { randomUUID } from 'crypto';
 import { AuthGuard } from './auth.guard';
 import { PrismaService } from './prisma.service';
+import { date, text, webUrl } from './validate';
+import { checkUpload, UPLOAD_TYPES } from './upload';
 import { ModuleAccessGuard } from './module-access.guard';
 
 const ADMIN_ROLES = ['OWNER', 'ADMIN'];
@@ -53,7 +55,7 @@ export class PlatformController {
     const user = await this.db.user.findUnique({
       where: { id: req.user.sub },
       select: {
-        id: true, username: true, email: true, role: true, createdAt: true,
+        id: true, username: true, email: true, role: true, createdAt: true, emailVerifiedAt: true,
         profile: true, creatorProfile: true, levels: true, userGames: { include: { game: true } },
         permissions: { where: { revokedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] } },
         connectedAccounts: { select: { provider: true, externalId: true, displayName: true, createdAt: true } },
@@ -71,7 +73,8 @@ export class PlatformController {
     if (typeof body.bio === 'string') data.bio = body.bio.slice(0, 500);
     if (typeof body.country === 'string') data.country = body.country.slice(0, 80);
     if (typeof body.language === 'string') data.language = body.language.slice(0, 12);
-    if (typeof body.avatarUrl === 'string') data.avatarUrl = body.avatarUrl.slice(0, 1000);
+    if (typeof body.avatarUrl === 'string') data.avatarUrl = webUrl(body.avatarUrl, 'Avatar URL');
+    if (typeof body.coverUrl === 'string') data.coverUrl = webUrl(body.coverUrl, 'Cover URL');
     return this.db.profile.upsert({
       where: { userId: req.user.sub },
       create: { userId: req.user.sub, ...data },
@@ -204,17 +207,18 @@ export class PlatformController {
   @UseGuards(AuthGuard)
   @Post('tournaments')
   async createTournament(@Req() req: any, @Body() body: any) {
-    if (!body.gameId || !body.title?.trim()) throw new BadRequestException('Game and title are required');
+    const title = text(body.title, 'Title', 160, true)!;
+    if (!body.gameId) throw new BadRequestException('Game is required');
     const allowed = await this.creatorCan(req.user, 'create_tournament');
     if (!allowed) throw new ForbiddenException('Tournament creation is not enabled for your account');
     const admin = ADMIN_ROLES.includes(req.user.role);
     const maxTeams = Math.max(2, Math.min(256, Number(body.maxTeams) || 16));
     const row = await this.db.tournament.create({
       data: {
-        title: String(body.title).slice(0, 160),
-        description: body.description ? String(body.description).slice(0, 2000) : null,
+        title,
+        description: text(body.description, 'Description', 2000),
         gameId: body.gameId, createdById: req.user.sub, organizerId: req.user.sub,
-        maxTeams, startsAt: body.startsAt ? new Date(body.startsAt) : null,
+        maxTeams, startsAt: date(body.startsAt, 'start date'),
         status: admin ? 'APPROVED' : 'PENDING_REVIEW',
         approvalStatus: admin ? 'APPROVED' : 'PENDING_REVIEW'
       }, include: { game: true }
@@ -258,16 +262,6 @@ export class PlatformController {
   }
 
   @UseGuards(AuthGuard)
-  @Post('tournaments/:id/teams')
-  async joinTournament(@Req() req: any, @Param('id') id: string, @Body() body: any) {
-    const tournament = await this.db.tournament.findUnique({ where: { id }, include: { _count: { select: { teams: true } } } });
-    if (!tournament || tournament.status !== 'APPROVED') throw new NotFoundException('Tournament is not accepting registrations');
-    if (tournament._count.teams >= tournament.maxTeams) throw new ConflictException('Tournament is full');
-    if (!body.name?.trim()) throw new BadRequestException('Team name is required');
-    return this.db.tournamentTeam.create({ data: { tournamentId: id, name: String(body.name).slice(0, 80), captain: req.user.sub } });
-  }
-
-  @UseGuards(AuthGuard)
   @Get('zom-shorts')
   async shorts(@Req() req: any, @Query('moderation') moderation?: string) {
     const canModerate = ADMIN_ROLES.includes(req.user.role);
@@ -294,12 +288,12 @@ if (!(moderation === 'true' && canModerate)) {
   @Post('zom-shorts')
   async createShort(@Req() req: any, @Body() body: any) {
     if (!['CREATOR', 'ADMIN', 'OWNER'].includes(req.user.role)) throw new ForbiddenException('Creator account required');
-    if (!body.title?.trim() || !body.mediaUrl?.trim()) throw new BadRequestException('Title and media URL are required');
+    const title = text(body.title, 'Title', 140, true)!;
+    const mediaUrl = webUrl(body.mediaUrl, 'Media URL', true)!;
     return this.db.zomShort.create({
       data: {
-        creatorId: req.user.sub, title: String(body.title).slice(0, 140),
-        mediaUrl: String(body.mediaUrl).slice(0, 1200),
-        sourceUrl: body.sourceUrl ? String(body.sourceUrl).slice(0, 1200) : null,
+        creatorId: req.user.sub, title, mediaUrl,
+        sourceUrl: webUrl(body.sourceUrl, 'Source URL'),
         sourcePlatform: body.sourcePlatform ? String(body.sourcePlatform).slice(0, 40) : 'NEXORA Upload',
         gameId: body.gameId || null,
         durationSeconds: body.durationSeconds ? Math.max(1, Math.min(900, Number(body.durationSeconds))) : null,
@@ -498,16 +492,13 @@ if (!(moderation === 'true' && canModerate)) {
     if (['STREAM_SCHEDULE','CLIP_BATTLE'].includes(kind) && !['CREATOR','ADMIN','OWNER'].includes(req.user.role)) {
       throw new ForbiddenException('Creator account required');
     }
-    if (kind === 'WATCH_PARTY' && body.url && !String(body.url).startsWith('https://')) {
-      throw new BadRequestException('Use an HTTPS stream URL');
-    }
     const startsAt = body.startsAt ? new Date(body.startsAt) : null;
     if (startsAt && Number.isNaN(startsAt.getTime())) throw new BadRequestException('Invalid start date');
     const item = await this.db.featureItem.create({
       data: {
         kind, title: String(body.title).slice(0, 160),
         description: body.description ? String(body.description).slice(0, 2000) : null,
-        url: body.url ? String(body.url).slice(0, 1200) : null,
+        url: webUrl(body.url, 'Link'),
         startsAt, gameId: body.gameId || null, creatorId: req.user.sub
       },
       include: { creator: { select: { username: true } }, game: true }
@@ -569,7 +560,7 @@ if (!(moderation === 'true' && canModerate)) {
     if (req.user.role !== 'CREATOR') throw new ForbiddenException('Creator account required');
     const platforms = ['Twitch', 'Kick', 'YouTube'];
     if (!platforms.includes(body.platform)) throw new BadRequestException('Choose Twitch, Kick or YouTube');
-    if (!body.streamUrl || !String(body.streamUrl).startsWith('https://')) throw new BadRequestException('Use an HTTPS stream URL');
+    const streamUrl = webUrl(body.streamUrl, 'Stream URL', true)!;
     if (!body.title?.trim()) throw new BadRequestException('Stream title is required');
     return this.db.stream.create({
       data: {
@@ -577,7 +568,7 @@ if (!(moderation === 'true' && canModerate)) {
         title: String(body.title).slice(0, 160),
         gameName: body.gameName ? String(body.gameName).slice(0, 80) : null,
         platform: body.platform,
-        streamUrl: String(body.streamUrl).slice(0, 1000),
+        streamUrl,
         isLive: !!body.isLive
       }
     });
@@ -589,6 +580,9 @@ if (!(moderation === 'true' && canModerate)) {
     if (!['CREATOR', 'ADMIN', 'OWNER'].includes(req.user.role)) throw new ForbiddenException();
     const stream = await this.db.stream.findUnique({ where: { id } });
     if (!stream || (stream.creatorId !== req.user.sub && !ADMIN_ROLES.includes(req.user.role))) throw new ForbiddenException();
+    if (stream.source === 'KICK' && typeof body.isLive === 'boolean' && !ADMIN_ROLES.includes(req.user.role)) {
+      throw new BadRequestException('Kick updates this live status automatically');
+    }
     return this.db.stream.update({
       where: { id },
       data: {
@@ -770,6 +764,7 @@ if (!(moderation === 'true' && canModerate)) {
     const target = await this.db.user.findUnique({ where: { id } });
     if (!target) throw new NotFoundException('User not found');
     if (target.role === 'OWNER') throw new BadRequestException('Owner account is protected');
+    if (target.role === 'ADMIN' && req.user.role !== OWNER_ROLE) throw new ForbiddenException('Only the Owner can suspend or restore Admins');
     const updated = await this.db.user.update({ where: { id }, data: { isActive: body.isActive } });
     await this.audit(req.user.sub, body.isActive ? 'USER_REACTIVATED' : 'USER_SUSPENDED', 'User', id);
     return { id: updated.id, isActive: updated.isActive };
@@ -838,20 +833,23 @@ if (!(moderation === 'true' && canModerate)) {
         mkdirSync(dir, { recursive: true });
         cb(null, dir);
       },
-      filename: (_req, file, cb) => cb(null, `${Date.now()}-${randomUUID()}${extname(file.originalname).toLowerCase()}`)
+      filename: (_req, file, cb) => cb(null, `${Date.now()}-${randomUUID()}${UPLOAD_TYPES[file.mimetype] || '.bin'}`)
     }),
     limits: { fileSize: 150 * 1024 * 1024 },
     fileFilter: (req: any, file, cb) => {
       if (!['CREATOR', 'ADMIN', 'OWNER'].includes(req.user?.role)) {
         return cb(new BadRequestException('Creator account required for uploads'), false);
       }
-      const allowed = ['video/mp4', 'video/webm', 'image/jpeg', 'image/png', 'image/webp'];
-      cb(allowed.includes(file.mimetype) ? null : new BadRequestException('Only MP4, WebM, JPG, PNG and WebP files are supported'), allowed.includes(file.mimetype));
+      // Serverless disks are temporary, so accepting a file there would silently lose it.
+      if (process.env.VERCEL) return cb(new ServiceUnavailableException('File uploads need persistent object storage, which is not configured yet.'), false);
+      const ok = file.mimetype in UPLOAD_TYPES;
+      cb(ok ? null : new BadRequestException('Only MP4, WebM, JPG, PNG and WebP files are supported'), ok);
     }
   }))
   upload(@Req() req: any, @UploadedFile() file: Express.Multer.File) {
     if (!['CREATOR', 'ADMIN', 'OWNER'].includes(req.user.role)) throw new ForbiddenException('Creator account required for uploads');
     if (!file) throw new BadRequestException('No file uploaded');
+    checkUpload(file);
     return { mediaUrl: `${process.env.API_PUBLIC_URL || 'http://localhost:4000'}/uploads/${file.filename}`, filename: file.filename, size: file.size, mimeType: file.mimetype };
   }
 }
