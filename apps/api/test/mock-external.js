@@ -13,6 +13,11 @@ global.fetch = async (input, init = {}) => {
     const id = init.headers.Authorization.split(' ')[1]; // the test uses the OAuth code as the Kick user id
     return reply({ data: [{ user_id: Number(id), name: `kick${id}`, email: `kick${id}@example.com` }] });
   }
-  if (url.startsWith('https://api.kick.com/public/v1/events/subscriptions')) return reply({ data: [] });
+  if (url.startsWith('https://api.kick.com/public/v1/events/subscriptions')) {
+    if (init.method === 'POST' && process.env.MOCK_KICK_SUBSCRIPTION_FILE) {
+      fs.appendFileSync(process.env.MOCK_KICK_SUBSCRIPTION_FILE, 'subscribed\n');
+    }
+    return reply({ data: [] });
+  }
   return real(input, init);
 };

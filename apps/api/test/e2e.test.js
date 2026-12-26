@@ -15,19 +15,27 @@ const BASE = `http://localhost:${PORT}/api`;
 test('API end to end', { skip: !DB && 'set E2E_DATABASE_URL' }, async t => {
   const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
   const mailFile = path.join(os.tmpdir(), `nexora-mail-${randomUUID()}`);
+  const kickSubscriptionFile = path.join(os.tmpdir(), `nexora-kick-subscriptions-${randomUUID()}`);
   fs.writeFileSync(mailFile, '');
+  fs.writeFileSync(kickSubscriptionFile, '');
   const server = spawn(process.execPath, ['-r', './test/mock-external.js', 'dist/main'], {
     env: {
       ...process.env, PORT: String(PORT), DATABASE_URL: DB, DIRECT_URL: DB, JWT_SECRET: 'x'.repeat(40),
       WEB_ORIGIN: 'http://web.test', KICK_CLIENT_ID: 'id', KICK_CLIENT_SECRET: 'secret',
       KICK_REDIRECT_URI: `${BASE}/auth/kick/callback`, RESEND_API_KEY: 'k', MAIL_FROM: 'a@b.test',
-      MOCK_MAIL_FILE: mailFile, KICK_WEBHOOK_PUBLIC_KEY: publicKey.export({ type: 'spki', format: 'pem' })
+      MOCK_MAIL_FILE: mailFile, MOCK_KICK_SUBSCRIPTION_FILE: kickSubscriptionFile,
+      KICK_WEBHOOK_PUBLIC_KEY: publicKey.export({ type: 'spki', format: 'pem' })
     },
     stdio: ['ignore', 'ignore', 'pipe']
   });
   let log = '';
   server.stderr.on('data', d => { log += d; });
-  t.after(() => { server.kill(); if (process.env.E2E_LOG) console.error(log); });
+  t.after(() => {
+    server.kill();
+    try { fs.unlinkSync(mailFile); } catch {}
+    try { fs.unlinkSync(kickSubscriptionFile); } catch {}
+    if (process.env.E2E_LOG) console.error(log);
+  });
   for (let i = 0; ; i++) {
     try { await fetch(`${BASE}/health`); break; } catch {
       if (i > 100) throw new Error(`API did not start:\n${log}`);
@@ -102,7 +110,8 @@ test('API end to end', { skip: !DB && 'set E2E_DATABASE_URL' }, async t => {
     assert.deepEqual(ok.data, { linked: true, eventsSubscribed: true });
   });
 
-  await t.test('Kick sign-in is bound to the browser that started it', async () => {
+  await t.test('Kick sign-in is bound to the browser that started it and does not wait for event subscriptions', async () => {
+    const subscriptionsBeforeLogin = fs.readFileSync(kickSubscriptionFile, 'utf8');
     const a = await startState('/auth/kick/login');
     const stolen = await call('GET', `/auth/kick/callback?code=5&state=${a.state}`);
     assert.match(stolen.headers.get('location'), /oauth_error/);
@@ -111,6 +120,7 @@ test('API end to end', { skip: !DB && 'set E2E_DATABASE_URL' }, async t => {
     const ticket = new URL(fine.headers.get('location')).hash.match(/session_ticket=([^&]+)/)[1];
     const session = await call('POST', '/auth/session/exchange', { body: { ticket } });
     assert.equal(session.data.user.id, alice.user.id);
+    assert.equal(fs.readFileSync(kickSubscriptionFile, 'utf8'), subscriptionsBeforeLogin, 'login callback must not wait for Kick event subscription requests');
     assert.equal((await call('POST', '/auth/session/exchange', { body: { ticket } })).status, 401);
   });
 

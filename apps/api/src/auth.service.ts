@@ -287,13 +287,16 @@ export class AuthService {
         grant_type: 'authorization_code', code, client_id: this.config('KICK_CLIENT_ID'),
         client_secret: this.config('KICK_CLIENT_SECRET'), redirect_uri: this.config('KICK_REDIRECT_URI'),
         code_verifier: saved.codeVerifier
-      })
+      }),
+      // Do not let a stalled provider request keep the OAuth callback open indefinitely.
+      signal: AbortSignal.timeout(8_000)
     });
     if (!tokenResponse.ok) throw new UnauthorizedException('Kick token exchange failed');
     const tokens: any = await tokenResponse.json();
     if (!tokens.access_token) throw new UnauthorizedException('Kick did not return an access token');
     const profileResponse = await fetch('https://api.kick.com/public/v1/users', {
-      headers: { Authorization: `Bearer ${tokens.access_token}`, Accept: 'application/json' }
+      headers: { Authorization: `Bearer ${tokens.access_token}`, Accept: 'application/json' },
+      signal: AbortSignal.timeout(8_000)
     });
     if (!profileResponse.ok) throw new UnauthorizedException('Could not verify your Kick profile');
     const raw: any = await profileResponse.json();
@@ -314,7 +317,10 @@ export class AuthService {
     const ticket = randomBytes(32).toString('base64url');
     await this.db.sessionTicket.deleteMany({ where: { expiresAt: { lt: new Date() } } });
     await this.db.sessionTicket.create({ data: { ticket, userId: user.id, expiresAt: new Date(Date.now() + 60 * 1000) } });
-    await this.kick.subscribe(externalId);
+
+    // Keep the sign-in callback focused on authentication. Subscribing to Kick events
+    // makes several additional network requests and must not delay the user's login.
+    // Event subscriptions can be started after login from Settings > Kick > Refresh events.
     return { redirect: `${this.web()}/account#session_ticket=${encodeURIComponent(ticket)}&provider=kick` };
   }
 

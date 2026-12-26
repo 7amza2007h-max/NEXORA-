@@ -32,20 +32,26 @@ export class KickService {
     try {
       const tokenResponse = await fetch('https://id.kick.com/oauth/token', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({ grant_type: 'client_credentials', client_id: id, client_secret: secret })
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
+        body: new URLSearchParams({ grant_type: 'client_credentials', client_id: id, client_secret: secret }),
+        signal: AbortSignal.timeout(7_000)
       });
       if (!tokenResponse.ok) throw new Error(`app token ${tokenResponse.status}`);
       const { access_token } = await tokenResponse.json() as any;
       const headers = { Authorization: `Bearer ${access_token}`, 'Content-Type': 'application/json' };
       const url = 'https://api.kick.com/public/v1/events/subscriptions';
-      const existing = await fetch(`${url}?broadcaster_user_id=${encodeURIComponent(broadcasterId)}`, { headers });
-      const have = new Set(existing.ok ? ((await existing.json() as any).data || []).map((x: any) => x.event) : []);
+      const existing = await fetch(`${url}?broadcaster_user_id=${encodeURIComponent(broadcasterId)}`, {
+        headers, signal: AbortSignal.timeout(7_000)
+      });
+      if (!existing.ok) throw new Error(`list subscriptions ${existing.status}`);
+      const existingBody: any = await existing.json();
+      const have = new Set((Array.isArray(existingBody?.data) ? existingBody.data : []).map((x: any) => x.event));
       const events = KICK_EVENTS.filter(name => !have.has(name)).map(name => ({ name, version: 1 }));
       if (!events.length) return true;
       const r = await fetch(url, {
         method: 'POST', headers,
-        body: JSON.stringify({ broadcaster_user_id: Number(broadcasterId), method: 'webhook', events })
+        body: JSON.stringify({ broadcaster_user_id: Number(broadcasterId), method: 'webhook', events }),
+        signal: AbortSignal.timeout(7_000)
       });
       if (!r.ok) throw new Error(`subscribe ${r.status}`);
       return true;

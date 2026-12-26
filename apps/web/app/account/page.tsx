@@ -1,28 +1,30 @@
 'use client';
 import Effects from '../effects';
 import { useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import type { FormEvent } from 'react';
 
 import { API, TOKEN_KEY, send } from '../lib/api';
 import GoogleButton from '../google-button';
 export default function AccountPage() {
+  const router = useRouter();
   const [mode,setMode]=useState<'login'|'register'>('register');
   const [username,setUsername]=useState(''); const [email,setEmail]=useState(''); const [password,setPassword]=useState('');
   const [message,setMessage]=useState(''); const [busy,setBusy]=useState(false);
   const [resetToken,setResetToken]=useState('');
 
-  async function storeSession(data:any) {
+  function storeSession(data:any) {
     if (!data?.accessToken) throw new Error('The server did not create a session.');
     window.localStorage.setItem(TOKEN_KEY,data.accessToken);
-    window.location.href='/';
+    // Client-side navigation avoids a full document reload after successful sign-in.
+    router.replace('/');
   }
   async function submit(e:FormEvent) {
     e.preventDefault(); setBusy(true); setMessage('');
     try {
       const payload:any={email,password}; if(mode==='register') payload.username=username;
-      const res=await fetch(`${API}/auth/${mode}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
-      const data=await res.json(); if(!res.ok) throw new Error(Array.isArray(data.message)?data.message.join(', '):(data.message||'Request failed'));
-      await storeSession(data);
+      const data = await send(`/auth/${mode}`, '', 'POST', payload);
+      storeSession(data);
     } catch(err:any) { setMessage(err.message||'Something went wrong'); }
     finally { setBusy(false); }
   }
@@ -45,6 +47,14 @@ export default function AccountPage() {
   }
 
   useEffect(()=>{
+    // Warm the API while the user is reading the form. Nest initializes Prisma during
+    // cold start, so this moves most of that wait before the user presses Sign in.
+    const warmController = new AbortController();
+    const warmTimer = window.setTimeout(() => warmController.abort(), 7_000);
+    fetch(`${API}/health`, { method: 'GET', cache: 'no-store', signal: warmController.signal })
+      .catch(() => undefined)
+      .finally(() => window.clearTimeout(warmTimer));
+
     const params=new URLSearchParams(window.location.search);
     const fragment=new URLSearchParams(window.location.hash.replace(/^#/, ''));
     const ticket=fragment.get('session_ticket');
@@ -55,8 +65,7 @@ export default function AccountPage() {
     if (verify) send('/auth/verify-email','','POST',{token:verify}).then(()=>setMessage('Email verified.')).catch((e:any)=>setMessage(e.message));
     if(ticket) {
       setBusy(true);
-      fetch(`${API}/auth/session/exchange`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ticket})})
-        .then(async r=>{const d=await r.json();if(!r.ok)throw new Error(d.message||'Login could not be completed');return d;})
+      send('/auth/session/exchange','','POST',{ticket})
         .then(storeSession).catch((e:any)=>{setMessage(e.message);setBusy(false);})
         .finally(()=>{fragment.delete('session_ticket');fragment.delete('provider');history.replaceState({},'',`${location.pathname}${params.toString()?`?${params}`:''}`);});
     } else if(oauthError) {
@@ -65,6 +74,7 @@ export default function AccountPage() {
       history.replaceState({},'',`${location.pathname}${params.toString()?`?${params}`:''}`);
     }
     if(params.get('kick')==='linked') setMessage('Kick account linked successfully. You can now submit your Streamer application.');
+    return () => { window.clearTimeout(warmTimer); warmController.abort(); };
   },[]);
 
   return <><Effects/><main className="account-shell">
