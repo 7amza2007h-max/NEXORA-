@@ -1,4 +1,5 @@
 'use client';
+import Effects from '../effects';
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 
@@ -66,7 +67,7 @@ export default function AccountPage() {
     if(params.get('kick')==='linked') setMessage('Kick account linked successfully. You can now submit your Streamer application.');
   },[]);
 
-  return <main className="account-shell">
+  return <><Effects/><main className="account-shell">
     <a className="back" href="/">← Back to NEXORA</a><section className="account-card">
       <div className="brand-mark account-mark">N</div><span className="eyebrow">YOUR GAMING IDENTITY</span>
       <h1>{mode==='register'?'Join NEXORA':'Welcome back'}</h1><p>Create one account for your gaming universe.</p>
@@ -91,5 +92,5 @@ export default function AccountPage() {
       {message&&<div className="account-message">{message}</div>}
       <small className="account-note">For Streamer applications, linking a verified Kick account is mandatory.</small>
     </section>
-  </main>;
+  </main></>;
 }

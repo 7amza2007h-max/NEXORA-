@@ -5,6 +5,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { API, TOKEN_KEY, peek, request } from './lib/api';
 import Effects from './effects';
 import SettingsPanel from './settings-panel';
+import Nav from './nav';
+import HomeView from './home';
+import GameGrid from './game-grid';
+import MorphWindow, { morph } from './morph-window';
 import TournamentBracket from './tournament-bracket';
 
 // Sections whose data is a single GET: these can be painted from cache while they refresh.
@@ -93,7 +97,7 @@ export default function Home() {
     try {
       let result:any = null;
       switch(active) {
-        case 'Home': result = await request('/health', token); break;
+        case 'Home': result = null; break;
         case 'My Profile': result = await call('/me'); break;
         case 'Games Library': result = await request('/games',''); break;
         case 'Streamers': result = await call('/streamers'); break;
@@ -213,18 +217,13 @@ export default function Home() {
   const canUploadShort = !!user && (['ADMIN','OWNER'].includes(user.role) || (user.role === 'CREATOR' && user.creatorProfile?.status === 'ACTIVE'));
 
   return <><Effects/><main className="shell">
-    <aside className="sidebar">
-      <a href="/" className="brand"><div className="brand-mark"><img src="/nexora-emblem.png" alt="NEXORA emblem"/></div><div><b>NEXORA</b><small>GAMING HUB</small></div></a>
-      <div className="nav-label">PLATFORM</div>
-      <nav>{sections.map(({name,icon,label}:any)=><button key={name} onClick={()=>setActive(name)} aria-current={active===name?'page':undefined} className={active===name?'nav active':'nav'}><span>{icon}</span>{label}</button>)}</nav>
-      <div className="side-foot"><span className="pulse"/> {user ? `${user.username} · ${user.role}` : 'Guest mode'} </div>
-    </aside>
+    <Nav sections={sections} active={active} onOpen={setActive} footer={user ? <b data-no-translate>{user.username} · {user.role}</b> : 'Guest mode'}/>
     <section className="content">
-      <header>
-        <div><span className="eyebrow">YOUR GAMING UNIVERSE</span><h1>{heading}</h1><p>One Account. Every Game. One Community.</p></div>
+      <header className={active==='Home'?'bare':undefined}>
+        {active!=='Home' && <h1>{heading}</h1>}
         <div className="header-actions">
-          {user ? <><span className="user-pill">{user.username} <small>{user.role}</small></span><button className="ghost" onClick={logout}>Log out</button></> :
-          <><a className="ghost" href="/account">Log in</a><a className="primary" href="/account">Create account</a></>}
+          {user ? <button className="ghost compact" onClick={logout}>Log out</button> :
+          <><a className="ghost compact" href="/account">Log in</a><a className="primary compact" href="/account">Create account</a></>}
         </div>
       </header>
 
@@ -232,9 +231,9 @@ export default function Home() {
       {loading && <div className="loading-bar" role="progressbar" aria-label="Loading"/>}
       <div className="page" key={active}>
 
-      {active==='Home' && <HomePanel user={user} apiState={data?.status || 'Checking'} onOpen={setActive}/>}
+      {active==='Home' && <HomeView user={user} games={games} onOpen={setActive}/>}
        {active==='My Profile' && <ProfilePanel user={user} data={data} games={games} gameForm={gameForm} setGameForm={setGameForm} form={form} update={update} onSave={()=>action('/me/profile','PATCH',form,'Profile updated')} onAddGame={()=>action('/me/games','POST',gameForm,'Game profile saved')} onApplyCreator={()=>{window.location.href='/creator'}}/>}
-      {active==='Games Library' && <GamesPanel games={games}/>}
+      {active==='Games Library' && <GameGrid games={games} onOpen={setActive}/>}
       {(active==='Streamers'||active==='Live Now') && <StreamersPanel rows={Array.isArray(data)?data:[]} liveOnly={active==='Live Now'} canFollow={!!user} onFollow={(id:string)=>action(`/follows/${id}`,'POST',undefined,'Streamer followed')}/>}
       {active==='Find Squad' && <SquadPanel rows={Array.isArray(data)?data:[]} games={games} form={form} update={update} onCreate={()=>action('/squad-posts','POST',form,'Squad post created')}/>}
       {active==='Zom Short' && <ShortsPanel rows={Array.isArray(data)?data:[]} canUpload={canUploadShort} games={games} form={form} update={update} file={uploadFile} setFile={setUploadFile} onSubmit={uploadAndCreateShort} onLike={(id:string)=>action(`/zom-shorts/${id}/like`,'POST',undefined,'Like updated')}/>}
@@ -254,7 +253,7 @@ export default function Home() {
       {active==='Settings' && <SettingsPanel user={user} token={token} onLinkKick={startKickLink} onToken={setToken} onChanged={()=>request('/me',window.localStorage.getItem(TOKEN_KEY)||'').then(setUser).catch(()=>{})}/>}
       {customModule && <CustomModulePanel module={customModule}/>}
       </div>
-      <footer><span>© 2026 NEXORA Gaming Hub</span><span>NEXORA GAMING NETWORK · v0.8.0</span></footer>
+      <footer><span>© 2026 NEXORA Gaming Hub</span><span>NEXORA GAMING NETWORK · v0.9.0</span></footer>
     </section>
   </main></>;
 }
@@ -271,26 +270,6 @@ function CustomModulePanel({module}:any) {
 function PanelTitle({eyebrow,title,desc}:{eyebrow:string,title:string,desc?:string}) {
   return <div className="panel-title"><div><span className="eyebrow">{eyebrow}</span><h2>{title}</h2>{desc&&<p>{desc}</p>}</div></div>;
 }
-function HomePanel({user,apiState,onOpen}:{user:User|null,apiState:string,onOpen:(s:string)=>void}) {
-  return <>
-    <div className="hero">
-      <div className="hero-copy"><span className="tag">THE NEXT LEVEL STARTS HERE</span><h2>Play together.<br/><em>Rise together.</em></h2>
-        <p>Your gaming identity, streaming community, squads and tournaments — connected in one place.</p>
-        <div className="hero-actions"><button className="primary" onClick={()=>onOpen('Streamers')}>Explore streamers</button><button className="ghost" onClick={()=>onOpen('Find Squad')}>Find your squad</button></div>
-      </div><div className="orb"><div className="orb-n">N</div><div className="orb-ring"/></div>
-    </div>
-    <div className="section-head"><div><span className="eyebrow">DISCOVER</span><h2>Explore the platform</h2></div><span className="muted">{apiState==='ok'?'API connected':'Local platform preview'}</span></div>
-    <div className="cards">
-      {[
-        ['Live Now','WATCH LIVE','Find creators and discover live streams.','Streamers','●'],
-        ['Zom Short','QUICK HIGHLIGHTS','Short-form moments with creator attribution.','Zom Short','▣'],
-        ['Find Squad','PLAY AS ONE','Meet teammates who match your playstyle.','Find Squad','♟'],
-        ['Tournaments','COMPETE','Join competitions and climb the ranks.','Tournaments','♜']
-      ].map(([title,kicker,desc,go,icon])=><article className="feature" key={title} onClick={()=>onOpen(go)}><span className="card-icon">{icon}</span><small>{kicker}</small><h3>{title}</h3><p>{desc}</p><b>Explore ↗</b></article>)}
-    </div>
-    <div className="welcome-strip"><b>{user ? `Welcome back, ${user.username}.` : 'Your gaming universe starts here.'}</b><span>{user ? 'Your account is connected to the local API.' : 'Create an account to join squads, communities and tournaments.'}</span>{!user&&<a className="primary" href="/account">Join NEXORA</a>}</div>
-  </>;
-}
 function ProfilePanel({user,data,games,gameForm,setGameForm,form,update,onSave,onAddGame,onApplyCreator}:any) {
   return <><PanelTitle eyebrow="GAMER IDENTITY" title="My Profile" desc="Your public identity across the NEXORA community."/>
     <div className="profile-card"><div className="avatar">{user?.username?.slice(0,1)?.toUpperCase()||'G'}</div><div><h3>{user?.username||'Guest'}</h3><p>{user?.email} · {user?.role}</p><small>Joined {data?.createdAt ? new Date(data.createdAt).toLocaleDateString() : 'NEXORA'}</small></div></div>
@@ -303,9 +282,6 @@ function ProfilePanel({user,data,games,gameForm,setGameForm,form,update,onSave,o
     {user?.role==='USER'&&<div className="form-card"><h3>Become a streamer</h3><p className="muted">Submit an application. Your account will only become a creator after Owner approval.</p><label>Creator display name<input value={form.displayName||''} onChange={e=>update('displayName',e.target.value)} placeholder={user.username}/></label><button className="primary" onClick={onApplyCreator}>{data?.creatorProfile?.status==='PENDING'?'Resubmit creator application':'Apply to become a creator'}</button>{data?.creatorProfile?.status&&<span className="status">APPLICATION · {data.creatorProfile.status}</span>}</div>}
     {data?.levels&&<div className="stats-grid"><Stat label="Gaming XP" value={data.levels.gamingXp}/><Stat label="Watching XP" value={data.levels.watchingXp}/><Stat label="Community XP" value={data.levels.communityXp}/></div>}
   </>;
-}
-function GamesPanel({games}:any) {
-  return <><PanelTitle eyebrow="GAME LIBRARY" title="Games Library" desc="The launch catalog for your gaming identity and squad matching."/><div className="list-grid">{games.map((g:any)=><div className="data-card" key={g.id}><div className="card-icon">🎮</div><h3>{g.name}</h3><small>{g.slug}</small></div>)}</div></>;
 }
 function StreamersPanel({rows,onFollow,canFollow,liveOnly}:any) {
   return <><PanelTitle eyebrow={liveOnly?'LIVE CREATOR CHANNELS':'CREATOR DISCOVERY'} title={liveOnly?'Live Now':'Streamers'} desc={liveOnly?'Creators who currently marked one of their connected channel links as live.':'Follow approved creators and open their streaming destinations.'}/>
@@ -330,9 +306,9 @@ function TournamentsPanel({rows,games,form,update,onCreate,onJoin,canCreate,canJ
   const [open,setOpen]=useState('');
   return <><PanelTitle eyebrow="COMPETITIVE PLAY" title="Tournaments" desc="Browse approved events. Creator-organized events remain pending until reviewed."/>
     {canCreate ? <div className="form-card"><h3>Submit a tournament</h3><div className="form-grid"><label>Title<input value={form.title||''} onChange={e=>update('title',e.target.value)} placeholder="NEXORA weekly cup"/></label><label>Game<select value={form.gameId||''} onChange={e=>update('gameId',e.target.value)}><option value="">Choose game</option>{games.map((g:any)=><option value={g.id} key={g.id}>{g.name}</option>)}</select></label><label>Maximum teams<input type="number" min="2" max="256" value={form.maxTeams||16} onChange={e=>update('maxTeams',Number(e.target.value))}/></label><label>Start date<input type="datetime-local" value={form.startsAt||''} onChange={e=>update('startsAt',e.target.value)}/></label></div><label>Description<textarea value={form.description||''} onChange={e=>update('description',e.target.value)} placeholder="Rules, format and requirements"/></label><button className="primary" onClick={onCreate}>Submit tournament</button><small className="muted">Creator submissions are sent for admin review before publication.</small></div> : <div className="notice">Tournament creation is restricted. A platform Owner can grant a creator the create_tournament permission.</div>}
-    <div className="list-grid">{rows.map((r:any)=><div className="data-card" key={r.id}><span className="status">{r.status}</span><h3>{r.title}</h3><p>{r.game?.name} · {r._count?.teams||0}/{r.maxTeams} teams</p><small>Organizer: @{r.organizer?.username||'NEXORA'}</small>{canJoin&&r.status==='APPROVED'&&<><input className="team-name" aria-label="Team name" placeholder="Team name" value={form.teamName||''} onChange={e=>update('teamName',e.target.value)}/><button className="ghost full" onClick={()=>onJoin(r.id)}>Register a team</button></>}<button className="ghost full" onClick={()=>setOpen(r.id)}>Teams and bracket</button></div>)}</div>
+    <div className="list-grid">{rows.map((r:any)=><div className="data-card" key={r.id}><span className="status">{r.status}</span><h3>{r.title}</h3><p>{r.game?.name} · {r._count?.teams||0}/{r.maxTeams} teams</p><small>Organizer: @{r.organizer?.username||'NEXORA'}</small>{canJoin&&r.status==='APPROVED'&&<><input className="team-name" aria-label="Team name" placeholder="Team name" value={form.teamName||''} onChange={e=>update('teamName',e.target.value)}/><button className="ghost full" onClick={()=>onJoin(r.id)}>Register a team</button></>}<button className="ghost full" onClick={e=>{const card=e.currentTarget.closest<HTMLElement>('.data-card');morph(()=>setOpen(r.id),card);}}>Teams and bracket</button></div>)}</div>
     {!rows.length&&<Empty>No approved tournaments are available right now.</Empty>}
-    {open&&<TournamentBracket id={open} token={token} canManage={(t:any)=>isAdmin||t.organizerId===userId} onClose={()=>setOpen('')} onChanged={onChanged}/>}
+    {open&&<MorphWindow label="Teams and bracket" onClose={()=>setOpen('')}><TournamentBracket id={open} token={token} canManage={(t:any)=>isAdmin||t.organizerId===userId} onClose={()=>setOpen('')} onChanged={onChanged}/></MorphWindow>}
   </>;
 }
 function CommunitiesPanel({rows,token,form,update,onCreate,onJoin}:any) {

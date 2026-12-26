@@ -8,6 +8,25 @@ const LanguageContext = createContext<LanguageContextValue | null>(null);
 
 /* UI-only dictionary. Usernames, game names, messages, clip titles and other user content are left unchanged. */
 const enToAr: Record<string, string> = {
+  'Play': 'العب',
+  'Watch': 'شاهد',
+  'Community': 'المجتمع',
+  'You': 'أنت',
+  'More': 'المزيد',
+  'Menu': 'القائمة',
+  'Search sections': 'ابحث في الأقسام',
+  'Watch live streams': 'شاهد البث المباشر',
+  'On air now': 'على الهواء الآن',
+  'All streamers': 'كل الستريمرز',
+  'Nobody is live right now. Approved streamers appear here the moment their Kick stream starts.': 'لا يوجد بث مباشر الآن. يظهر الستريمرز المعتمدون هنا فور بدء بثهم على Kick.',
+  'Connect Kick': 'اربط Kick',
+  'Meet the streamers': 'تعرّف على الستريمرز',
+  'Pick your game': 'اختر لعبتك',
+  'All games': 'كل الألعاب',
+  'All tournaments': 'كل البطولات',
+  'No tournaments are open yet. New brackets show up here after review.': 'لا توجد بطولات مفتوحة بعد. تظهر هنا بعد مراجعتها.',
+  'Match with players': 'طابقني مع لاعبين',
+  'No tournaments for this game yet.': 'لا توجد بطولات لهذه اللعبة بعد.',
   'Verify my email': 'تأكيد بريدي الإلكتروني',
   'Email verified': 'البريد مؤكد',
   'Email verified.': 'تم تأكيد البريد.',
@@ -59,6 +78,9 @@ const enToAr: Record<string, string> = {
   'Log out': 'تسجيل الخروج',
   'Log in': 'تسجيل الدخول',
   'Create account': 'إنشاء حساب',
+  'Continue with Kick': 'المتابعة عبر Kick',
+  'or use email': 'أو استخدم البريد الإلكتروني',
+  'For Streamer applications, linking a verified Kick account is mandatory.': 'للتقديم كستريمر يجب ربط حساب Kick موثّق.',
   'Guest mode': 'وضع الزائر',
   'THE NEXT LEVEL STARTS HERE': 'مستواك القادم يبدأ هنا',
   'Play together.': 'العبوا معاً.',
@@ -468,7 +490,7 @@ const arToEn = {
   'رفض': 'Reject'
 };
 const dictionaries: Record<Language, Record<string, string>> = { en: arToEn, ar: enToAr };
-const protectedSelectors = 'script,style,noscript,textarea,input,code,pre,[contenteditable="true"],[data-no-translate],.language-switcher,.profile-card,.user-pill,.side-foot,.avatar,.message-row p,.short-meta h3,.data-card h3,.data-card p,.review-row b';
+const protectedSelectors = 'script,style,noscript,textarea,input,code,pre,[contenteditable="true"],[data-no-translate],.language-switcher,.profile-card,.user-pill,.side-foot b,.avatar,.message-row p,.short-meta h3,.data-card h3,.data-card p,.review-row b';
 
 const sortedEntries: Partial<Record<Language, [string, string][]>> = {};
 

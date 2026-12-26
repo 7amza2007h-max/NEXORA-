@@ -6,7 +6,8 @@ const CLIENT_ID = (process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID ?? '').trim();
 
 export default function GoogleButton({ onCredential }: { onCredential: (credential: string) => void }) {
   const target = useRef<HTMLDivElement>(null);
-  if (!CLIENT_ID) return <small className="account-note">Google sign-in will appear after NEXT_PUBLIC_GOOGLE_CLIENT_ID is configured.</small>;
+  // Hidden until the deployment sets the client ID; visitors never see setup notes.
+  if (!CLIENT_ID) return null;
   function render() {
     const google = (window as any).google;
     if (!google?.accounts?.id || !target.current) return;

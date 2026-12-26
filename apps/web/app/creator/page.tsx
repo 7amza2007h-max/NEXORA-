@@ -1,4 +1,5 @@
 'use client';
+import Effects from '../effects';
 import { FormEvent, useCallback, useEffect, useState } from 'react';
 
 const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api';
@@ -58,7 +59,7 @@ export default function CreatorPage() {
     run(call('/creator-applications/' + id, 'PATCH', { status, reason }));
   };
 
-  return <main className="creator">
+  return <><Effects/><main className="creator">
     <h1>اعتماد الستريمر</h1>
     <p role="status">{msg}</p>
     {mine && <p>حالة طلبك: <b>{mine.status}</b> {mine.reason}</p>}
@@ -86,5 +87,5 @@ export default function CreatorPage() {
       <button onClick={() => decide(a.id, 'APPROVED')}>قبول</button>
       <button onClick={() => decide(a.id, 'REJECTED')}>رفض</button>
     </article>))}
-  </main>;
+  </main></>;
 }
