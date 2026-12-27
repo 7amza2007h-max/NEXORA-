@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 
 export const KICK_EVENTS = [
-  'livestream.status.updated', 'channel.followed', 'channel.subscription.new',
+  'livestream.status.updated', 'livestream.metadata.updated', 'channel.followed', 'channel.subscription.new',
   'channel.subscription.renewal', 'channel.subscription.gifts'
 ];
 

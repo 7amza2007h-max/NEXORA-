@@ -3,6 +3,7 @@ import { IsIn, IsOptional, IsString, IsUrl, MaxLength, MinLength } from 'class-v
 import { AuthGuard } from './auth.guard';
 import { ModuleAccessGuard } from './module-access.guard';
 import { PrismaService } from './prisma.service';
+import { NotifyService } from './notify.service';
 
 class ApplyDto {
   @IsString() @MinLength(3) @MaxLength(40) channelName!: string;
@@ -18,7 +19,7 @@ class DecisionDto {
 @UseGuards(AuthGuard, ModuleAccessGuard)
 @Controller('creator-applications')
 export class CreatorApplicationController {
-  constructor(private db: PrismaService) {}
+  constructor(private db: PrismaService, private notify: NotifyService) {}
 
   private staff(req: any) {
     if (!['OWNER', 'ADMIN'].includes(req.user.role)) throw new ForbiddenException();
@@ -58,7 +59,8 @@ export class CreatorApplicationController {
     this.staff(req);
     const reason = dto.reason?.trim() || null;
     if (dto.status === 'REJECTED' && !reason) throw new BadRequestException('A rejection reason is required');
-    return this.db.$transaction(async tx => {
+    let applicant = '';
+    const done = await this.db.$transaction(async tx => {
       const app = await tx.creatorApplication.findUnique({ where: { id } });
       if (!app || app.userId === req.user.sub) throw new ForbiddenException();
       const claimed = await tx.creatorApplication.updateMany({
@@ -71,11 +73,14 @@ export class CreatorApplicationController {
         const profile = { displayName: app.channelName, bio: app.description.slice(0, 500), status: 'ACTIVE' as const };
         await tx.creatorProfile.upsert({ where: { userId: app.userId }, create: { userId: app.userId, ...profile }, update: profile });
       }
+      applicant = app.userId;
       await tx.notification.create({ data: { userId: app.userId, title: 'Streamer application',
         body: dto.status === 'APPROVED' ? 'Your application was approved' : `Rejected: ${reason}` } });
       await tx.auditLog.create({ data: { actorId: req.user.sub, action: `CREATOR_${dto.status}`,
         targetType: 'CreatorApplication', targetId: id, details: reason } });
       return { ok: true };
     });
+    await this.notify.push([applicant], { title: 'Streamer application', body: dto.status === 'APPROVED' ? 'Your application was approved' : 'Your application was reviewed' });
+    return done;
   }
 }

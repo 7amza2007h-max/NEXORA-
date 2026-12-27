@@ -17,7 +17,7 @@ const MODULES = [
 
 const ADMIN_PERMISSIONS = [
   'users.view','users.suspend','creator_applications.review','tournaments.review',
-  'clips.review','communities.moderate','audit.view','notifications.send'
+  'clips.review','communities.moderate','audit.view','notifications.send','badges.manage'
 ] as const;
 
 async function ensureModules(db: PrismaService, cache: ModulesCache) {

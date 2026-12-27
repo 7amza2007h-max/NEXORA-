@@ -75,6 +75,10 @@ model User {
   emailVerifiedAt     DateTime?
   sessionVersion      Int                 @default(0)
   emailTokens         EmailToken[]
+  badges              UserBadge[]
+  pushSubscriptions   PushSubscription[]
+  announcements       Announcement[]
+  streamSessions      StreamSession[]
 }
 
 model Profile {
@@ -121,6 +125,14 @@ model Follow {
   followerId String
   followedId String
   createdAt  DateTime @default(now())
+  nLive          Boolean  @default(true)
+  nCategory      Boolean  @default(true)
+  nTitle         Boolean  @default(false)
+  nShorts        Boolean  @default(true)
+  nTournaments   Boolean  @default(true)
+  nAnnouncements Boolean  @default(true)
+  nSchedule      Boolean  @default(true)
+  games          String[] @default([])
   follower   User     @relation("follower", fields: [followerId], references: [id], onDelete: Cascade)
   followed   User     @relation("followed", fields: [followedId], references: [id], onDelete: Cascade)
   @@unique([followerId, followedId])
@@ -307,6 +319,7 @@ model Notification {
   userId    String
   title     String
   body      String
+  url       String?
   readAt    DateTime?
   createdAt DateTime @default(now())
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -334,6 +347,7 @@ model Stream {
   creator     User     @relation(fields: [creatorId], references: [id], onDelete: Cascade)
   source      String    @default("MANUAL")
   eventAt     DateTime?
+  categoryNotifiedAt DateTime?
   @@index([creatorId, source])
   @@index([isLive])
 }
@@ -477,4 +491,58 @@ model WebhookEvent {
   type       String
   receivedAt DateTime @default(now())
   @@index([receivedAt])
+}
+
+model Badge {
+  id          String      @id @default(cuid())
+  name        String      @unique
+  description String?     @db.VarChar(300)
+  icon        String      @default("★")
+  color       String      @default("#8b5cff")
+  createdById String
+  createdAt   DateTime    @default(now())
+  holders     UserBadge[]
+}
+
+model UserBadge {
+  id          String   @id @default(cuid())
+  userId      String
+  badgeId     String
+  grantedById String
+  grantedAt   DateTime @default(now())
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  badge       Badge    @relation(fields: [badgeId], references: [id], onDelete: Cascade)
+  @@unique([userId, badgeId])
+}
+
+model PushSubscription {
+  id               String   @id @default(cuid())
+  userId           String
+  endpoint         String   @unique
+  p256dh           String
+  auth             String
+  topicTournaments Boolean  @default(true)
+  createdAt        DateTime @default(now())
+  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId])
+}
+
+model Announcement {
+  id        String   @id @default(cuid())
+  creatorId String
+  body      String   @db.VarChar(500)
+  createdAt DateTime @default(now())
+  creator   User     @relation(fields: [creatorId], references: [id], onDelete: Cascade)
+  @@index([creatorId, createdAt])
+}
+
+model StreamSession {
+  id        String    @id @default(cuid())
+  creatorId String
+  title     String
+  gameName  String?
+  startedAt DateTime
+  endedAt   DateTime?
+  creator   User      @relation(fields: [creatorId], references: [id], onDelete: Cascade)
+  @@index([creatorId, startedAt])
 }

@@ -10,6 +10,10 @@ import HomeView from './home';
 import GameGrid from './game-grid';
 import MorphWindow, { morph } from './morph-window';
 import TournamentBracket from './tournament-bracket';
+import PushSetup from './push-setup';
+import BadgesAdmin from './badges-admin';
+import { BadgeRow } from './player-card';
+import { disablePush } from './lib/push';
 
 // Sections whose data is a single GET: these can be painted from cache while they refresh.
 const sectionPaths:Record<string,string> = {
@@ -206,7 +210,8 @@ export default function Home() {
       setNotice('Clip uploaded and submitted for moderation.');
     } catch(e:any) { setNotice(e.message || 'Upload failed'); }
   }
-  function logout() {
+  async function logout() {
+    await disablePush(token).catch(()=>{});
     window.localStorage.removeItem(TOKEN_KEY); setToken(''); setUser(null); setActive('Home');
   }
 
@@ -234,13 +239,13 @@ export default function Home() {
       {active==='Home' && <HomeView user={user} games={games} onOpen={setActive}/>}
        {active==='My Profile' && <ProfilePanel user={user} data={data} games={games} gameForm={gameForm} setGameForm={setGameForm} form={form} update={update} onSave={()=>action('/me/profile','PATCH',form,'Profile updated')} onAddGame={()=>action('/me/games','POST',gameForm,'Game profile saved')} onApplyCreator={()=>{window.location.href='/creator'}}/>}
       {active==='Games Library' && <GameGrid games={games} onOpen={setActive}/>}
-      {(active==='Streamers'||active==='Live Now') && <StreamersPanel rows={Array.isArray(data)?data:[]} liveOnly={active==='Live Now'} canFollow={!!user} onFollow={(id:string)=>action(`/follows/${id}`,'POST',undefined,'Streamer followed')}/>}
+      {(active==='Streamers'||active==='Live Now') && <StreamersPanel rows={Array.isArray(data)?data:[]} liveOnly={active==='Live Now'} />}
       {active==='Find Squad' && <SquadPanel rows={Array.isArray(data)?data:[]} games={games} form={form} update={update} onCreate={()=>action('/squad-posts','POST',form,'Squad post created')}/>}
       {active==='Zom Short' && <ShortsPanel rows={Array.isArray(data)?data:[]} canUpload={canUploadShort} games={games} form={form} update={update} file={uploadFile} setFile={setUploadFile} onSubmit={uploadAndCreateShort} onLike={(id:string)=>action(`/zom-shorts/${id}/like`,'POST',undefined,'Like updated')}/>}
       {active==='Tournaments' && <TournamentsPanel token={token} userId={user?.id} isAdmin={isAdmin} onChanged={load} rows={Array.isArray(data)?data:[]} games={games} form={form} update={update} canCreate={isAdmin || (!!user && user.role==='CREATOR' && !!user.permissions?.some((p:any)=>p.permission==='create_tournament'))} canJoin={!!user} onCreate={()=>action('/tournaments','POST',form,'Tournament submitted')} onJoin={(id:string)=>action(`/tournaments/${id}/teams`,'POST',{name:form.teamName || `${user?.username || 'My'} Team`},'Team registered')}/>}
        {active==='Communities' && <CommunitiesPanel rows={Array.isArray(data)?data:[]} token={token} form={form} update={update} onCreate={()=>action('/communities','POST',form,'Community created')} onJoin={(id:string)=>action(`/communities/${id}/join`,'POST',{},'Joined community')}/>}
       {active==='Messages' && <MessagesPanel rows={Array.isArray(data)?data:[]} form={form} update={update} searchResults={searchResults} onSearch={searchUsers} onSend={()=>action('/messages','POST',form,'Message sent')}/>}
-      {active==='Notifications' && <NotificationsPanel rows={Array.isArray(data)?data:[]} onRead={(id:string)=>action(`/notifications/${id}/read`,'PATCH',{},'Notification marked read')}/>}
+      {active==='Notifications' && <NotificationsPanel token={token} rows={Array.isArray(data)?data:[]} onRead={(id:string)=>action(`/notifications/${id}/read`,'PATCH',{},'Notification marked read')}/>}
        {active==='Creator Dashboard' && isCreator && <CreatorPanel data={data} form={form} update={update} onGo={setActive} onSaveStream={()=>action('/creator/streams','POST',form,'Stream link saved')} onToggleLive={(id:string,isLive:boolean)=>action(`/creator/streams/${id}`,'PATCH',{isLive},'Stream status updated')}/>}
       {active==='Admin Dashboard' && isAdmin && <AdminPanel data={data} token={token} ownerMode={user?.role==='OWNER'} adminPermissions={user?.adminPermissions||[]} onReload={load} onNotice={setNotice}/>}
       {featureKinds[active] && <FeaturePanel name={active} kind={featureKinds[active]} rows={Array.isArray(data)?data:[]} games={games} form={form} update={update} loggedIn={!!user} canCreate={!!user && (
@@ -251,6 +256,7 @@ export default function Home() {
       {active==='Game Radar' && <GameRadarPanel rows={Array.isArray(data)?data:[]}/>}
       {active==='Gamer Match' && <GamerMatchPanel rows={Array.isArray(data)?data:[]} games={games} onSearch={searchMatches}/>}
       {active==='Settings' && <SettingsPanel user={user} token={token} onLinkKick={startKickLink} onToken={setToken} onChanged={()=>request('/me',window.localStorage.getItem(TOKEN_KEY)||'').then(setUser).catch(()=>{})}/>}
+      {active==='Settings' && user && <PushSetup token={token}/>}
       {customModule && <CustomModulePanel module={customModule}/>}
       </div>
       <footer><span>© 2026 NEXORA Gaming Hub</span><span>NEXORA GAMING NETWORK · v0.9.0</span></footer>
@@ -273,6 +279,8 @@ function PanelTitle({eyebrow,title,desc}:{eyebrow:string,title:string,desc?:stri
 function ProfilePanel({user,data,games,gameForm,setGameForm,form,update,onSave,onAddGame,onApplyCreator}:any) {
   return <><PanelTitle eyebrow="GAMER IDENTITY" title="My Profile" desc="Your public identity across the NEXORA community."/>
     <div className="profile-card"><div className="avatar">{user?.username?.slice(0,1)?.toUpperCase()||'G'}</div><div><h3>{user?.username||'Guest'}</h3><p>{user?.email} · {user?.role}</p><small>Joined {data?.createdAt ? new Date(data.createdAt).toLocaleDateString() : 'NEXORA'}</small></div></div>
+    <BadgeRow badges={data?.badges}/>
+    {user&&<p><a className="ghost" href={`/player?u=${encodeURIComponent(user.username)}`}>My player card</a></p>}
     <div className="form-card"><h3>Edit profile</h3><label>Bio<textarea value={form.bio ?? data?.profile?.bio ?? ''} onChange={e=>update('bio',e.target.value)} maxLength={500} placeholder="Tell the community about your playstyle"/></label>
     <div className="form-grid"><label>Country<input value={form.country ?? data?.profile?.country ?? ''} onChange={e=>update('country',e.target.value)} placeholder="Country"/></label><label>Language<input value={form.language ?? data?.profile?.language ?? 'en'} onChange={e=>update('language',e.target.value)} placeholder="en"/></label></div>
     <button className="primary" onClick={onSave}>Save profile</button></div>
@@ -283,10 +291,16 @@ function ProfilePanel({user,data,games,gameForm,setGameForm,form,update,onSave,o
     {data?.levels&&<div className="stats-grid"><Stat label="Gaming XP" value={data.levels.gamingXp}/><Stat label="Watching XP" value={data.levels.watchingXp}/><Stat label="Community XP" value={data.levels.communityXp}/></div>}
   </>;
 }
-function StreamersPanel({rows,onFollow,canFollow,liveOnly}:any) {
-  return <><PanelTitle eyebrow={liveOnly?'LIVE CREATOR CHANNELS':'CREATOR DISCOVERY'} title={liveOnly?'Live Now':'Streamers'} desc={liveOnly?'Creators who currently marked one of their connected channel links as live.':'Follow approved creators and open their streaming destinations.'}/>
+function StreamersPanel({rows,liveOnly}:any) {
+  const ordered=[...rows].sort((a:any,b:any)=>Number(b.streams?.some((x:any)=>x.isLive))-Number(a.streams?.some((x:any)=>x.isLive)));
+  return <><PanelTitle eyebrow={liveOnly?'LIVE CREATOR CHANNELS':'CREATOR DISCOVERY'} title={liveOnly?'Live Now':'Streamers'} desc={liveOnly?'Verified streamers who are on air.':'Verified streamers. Open a page to watch and follow.'}/>
     {!rows.length&&<Empty>{liveOnly?'No approved creators have marked a stream live right now.':'No active creator profiles yet.'}</Empty>}
-    <div className="list-grid">{rows.map((r:any)=><div className="data-card" key={r.id}><div className="avatar small-avatar">{r.username.slice(0,1).toUpperCase()}</div><h3>{r.creatorProfile?.displayName||r.username}</h3><p>@{r.username}</p><small>{r._count?.followers||0} followers</small>{canFollow?<button className="ghost full" onClick={()=>onFollow(r.id)}>Follow</button>:<a className="live-link" href="/account">Log in to follow</a>}{r.streams?.filter((s:any)=>!liveOnly||s.isLive).map((s:any)=><a className="live-link" href={s.streamUrl} target="_blank" rel="noreferrer" key={s.id}>● LIVE · {s.title}</a>)}</div>)}</div>
+    <div className="list-grid">{ordered.map((r:any)=>{const live=r.streams?.find((x:any)=>x.isLive);return <a className={`data-card streamer-tile${live?' is-live':''}`} href={`/streamer?u=${encodeURIComponent(r.username)}`} key={r.id} data-no-translate>
+      <div className="avatar small-avatar">{r.username.slice(0,1).toUpperCase()}</div>
+      <h3>{r.creatorProfile?.displayName||r.username} <span className="verified">✓</span></h3>
+      <p>@{r.username}</p>
+      {live&&<p className="live-line"><b>● LIVE</b> {live.title}</p>}
+    </a>;})}</div>
   </>;
 }
 function SquadPanel({rows,games,form,update,onCreate}:any) {
@@ -335,11 +349,12 @@ function MessagesPanel({rows,form,update,onSend,searchResults,onSearch}:any) {
     <div className="form-card"><h3>New message</h3><div className="form-grid"><label>Find user<input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Type at least 2 characters"/></label><div className="search-action"><button className="ghost" onClick={()=>onSearch(query)}>Search users</button></div></div>
       <div className="search-results">{searchResults.map((u:any)=><button className="search-user" key={u.id} onClick={()=>update('targetUserId',u.id)}>@{u.username} · {u.role} <small>{form.targetUserId===u.id?'Selected':'Choose'}</small></button>)}</div>
       <label>Selected recipient ID<input value={form.targetUserId||''} onChange={e=>update('targetUserId',e.target.value)} placeholder="Select a user above"/></label><label>Message<textarea value={form.body||''} onChange={e=>update('body',e.target.value)} placeholder="Write a message"/></label><button className="primary" onClick={onSend}>Send message</button></div>
-    <div className="message-list">{rows.map((r:any)=><div className="message-row" key={r.id}><b>@{r.sender?.username}</b><p>{r.body}</p><small>{new Date(r.createdAt).toLocaleString()}</small></div>)}</div>
+    <div className="message-list">{rows.map((r:any)=><div className="message-row" key={r.id}><b>@{r.sender?.username}</b><p>{r.body}</p>{r.url&&<a href={r.url}>Open</a>}<small>{new Date(r.createdAt).toLocaleString()}</small></div>)}</div>
   </>;
 }
-function NotificationsPanel({rows,onRead}:any) {
+function NotificationsPanel({rows,onRead,token}:any) {
   return <><PanelTitle eyebrow="YOUR UPDATES" title="Notifications" desc="Account, community and platform updates."/>
+    <PushSetup token={token}/>
     {rows.map((r:any)=><div className="message-row" key={r.id}><b>{r.title}</b><p>{r.body}</p><small>{new Date(r.createdAt).toLocaleString()}</small>{!r.readAt&&<button className="ghost" onClick={()=>onRead(r.id)}>Mark as read</button>}</div>)}
     {!rows.length&&<Empty>You are all caught up. New notifications will appear here.</Empty>}
   </>;
@@ -375,7 +390,7 @@ function AdminPanel({data,token,ownerMode,adminPermissions,onReload,onNotice}:an
   const [newSectionKey,setNewSectionKey]=useState('');
   const [newSectionDescription,setNewSectionDescription]=useState('');
   const [newSectionUrl,setNewSectionUrl]=useState('');
-  const perms = ['users.view','users.suspend','creator_applications.review','tournaments.review','clips.review','communities.moderate','audit.view','notifications.send'];
+  const perms = ['users.view','users.suspend','creator_applications.review','tournaments.review','clips.review','communities.moderate','audit.view','notifications.send','badges.manage'];
   const can=(p:string)=>ownerMode || adminPermissions.includes(p);
 
   useEffect(()=>{
@@ -453,6 +468,8 @@ function AdminPanel({data,token,ownerMode,adminPermissions,onReload,onNotice}:an
       </div>)}
       {!staff.length&&<Empty>لا يوجد Admins حالياً. أنشئ مديراً من قسم المستخدمين أولاً.</Empty>}
     </div>}
+
+    {can('badges.manage')&&<BadgesAdmin token={token}/>}
 
     <div className="admin-section"><h3>Users and roles</h3>
       {can('users.view')?<div className="table-wrap"><table><thead><tr><th>User</th><th>Email</th><th>Role</th><th>Creator actions</th></tr></thead><tbody>{users.map(u=><tr key={u.id}>

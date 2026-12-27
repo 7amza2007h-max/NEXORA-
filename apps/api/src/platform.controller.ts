@@ -11,6 +11,7 @@ import { mkdirSync } from 'fs';
 import { randomUUID } from 'crypto';
 import { AuthGuard } from './auth.guard';
 import { PrismaService } from './prisma.service';
+import { NotifyService } from './notify.service';
 import { date, text, webUrl } from './validate';
 import { checkUpload, UPLOAD_TYPES } from './upload';
 import { ModuleAccessGuard } from './module-access.guard';
@@ -22,7 +23,17 @@ const VALID_ROLES = ['USER', 'CREATOR', 'ADMIN'];
 @UseGuards(ModuleAccessGuard)
 @Controller()
 export class PlatformController {
-  constructor(private db: PrismaService) {}
+  constructor(private db: PrismaService, private notify: NotifyService) {}
+
+  /** A newly published event goes to the organizer's followers and to devices that opted into tournament news. */
+  private async announceTournament(t: { id: string; title: string; organizerId: string }) {
+    const [followers, devices] = await Promise.all([
+      this.notify.followerIds(t.organizerId, 'nTournaments'),
+      this.db.pushSubscription.findMany({ where: { topicTournaments: true }, select: { userId: true }, distinct: ['userId'] })
+    ]);
+    await this.notify.send([...followers, ...devices.map(d => d.userId)].filter(id => id !== t.organizerId),
+      { title: '🏆 بطولة جديدة', body: t.title, url: '/#Tournaments' });
+  }
 
   private admin(user: any, ownerOnly = false, permission?: string) {
     if (ownerOnly ? user.role !== OWNER_ROLE : !ADMIN_ROLES.includes(user.role)) {
@@ -43,6 +54,15 @@ export class PlatformController {
     return !!grant;
   }
 
+  /** At most one manual "live" alert per creator per 10 minutes, so toggling cannot spam followers. */
+  private async announceLive(creatorId: string, username: string, title: string) {
+    const recent = await this.db.auditLog.findFirst({ where: { actorId: creatorId, action: 'LIVE_ANNOUNCED', createdAt: { gt: new Date(Date.now() - 600_000) } } });
+    if (recent) return;
+    await this.audit(creatorId, 'LIVE_ANNOUNCED', 'User', creatorId);
+    await this.notify.send(await this.notify.followerIds(creatorId, 'nLive'),
+      { title: `🔴 ${username} فتح بث`, body: title, url: `/streamer?u=${encodeURIComponent(username)}` });
+  }
+
   private async audit(actorId: string, action: string, targetType: string, targetId: string, details?: any) {
     await this.db.auditLog.create({
       data: { actorId, action, targetType, targetId, details: details ? JSON.stringify(details) : undefined }
@@ -57,6 +77,7 @@ export class PlatformController {
       select: {
         id: true, username: true, email: true, role: true, createdAt: true, emailVerifiedAt: true,
         profile: true, creatorProfile: true, levels: true, userGames: { include: { game: true } },
+        badges: { include: { badge: true }, orderBy: { grantedAt: 'asc' } },
         permissions: { where: { revokedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] } },
         connectedAccounts: { select: { provider: true, externalId: true, displayName: true, createdAt: true } },
         adminPermissions: { where: { revokedAt: null } }
@@ -157,7 +178,7 @@ export class PlatformController {
     });
     if (!existing) {
       const follower = await this.db.user.findUnique({ where: { id: req.user.sub }, select: { username: true } });
-      await this.db.notification.create({ data: { userId, title: 'New follower', body: `@${follower?.username || 'A gamer'} started following you.` } });
+      await this.notify.send([userId], { title: 'New follower', body: `@${follower?.username || 'A gamer'} started following you.` });
     }
     return follow;
   }
@@ -224,6 +245,7 @@ export class PlatformController {
       }, include: { game: true }
     });
     await this.audit(req.user.sub, 'TOURNAMENT_CREATED', 'Tournament', row.id, { status: row.status });
+    if (row.status === 'APPROVED') await this.announceTournament(row);
     return row;
   }
 
@@ -233,13 +255,15 @@ export class PlatformController {
     this.admin(req.user, false, 'tournaments.review');
     const decision = body.decision === 'APPROVE' ? 'APPROVED' : body.decision === 'REJECT' ? 'CANCELLED' : null;
     if (!decision) throw new BadRequestException('Decision must be APPROVE or REJECT');
+    const before = await this.db.tournament.findUnique({ where: { id }, select: { status: true } });
     const row = await this.db.tournament.update({
       where: { id },
       data: { status: decision, approvalStatus: decision },
       include: { game: true }
     });
     await this.audit(req.user.sub, 'TOURNAMENT_REVIEWED', 'Tournament', id, { decision });
-    await this.db.notification.create({ data: { userId: row.createdById, title: 'Tournament review updated', body: `Your tournament "${row.title}" was ${decision.toLowerCase()}.` } });
+    await this.notify.send([row.createdById], { title: 'Tournament review updated', body: `Your tournament "${row.title}" was ${decision.toLowerCase()}.` });
+    if (decision === 'APPROVED' && before?.status !== 'APPROVED') await this.announceTournament(row);
     return row;
   }
 
@@ -258,6 +282,11 @@ export class PlatformController {
     }
     const result = await this.db.tournament.update({ where: { id }, data: { status: body.status } });
     await this.audit(req.user.sub, 'TOURNAMENT_STATUS_CHANGED', 'Tournament', id, { status: body.status });
+    if (body.status === 'LIVE' && tournament.status !== 'LIVE') {
+      const teams = await this.db.tournamentTeam.findMany({ where: { tournamentId: id }, select: { captain: true } });
+      const followers = await this.notify.followerIds(tournament.organizerId, 'nTournaments');
+      await this.notify.send([...teams.map(x => x.captain), ...followers], { title: '🏆 بدأت البطولة', body: tournament.title, url: '/#Tournaments' });
+    }
     return result;
   }
 
@@ -323,8 +352,12 @@ if (!(moderation === 'true' && canModerate)) {
     const status = body.decision === 'APPROVE' ? 'PUBLISHED' : body.decision === 'REJECT' ? 'REJECTED' : null;
     if (!status) throw new BadRequestException('Decision must be APPROVE or REJECT');
     const row = await this.db.zomShort.update({ where: { id }, data: { status }, include: { creator: { select: { username: true } } } });
+    if (status === 'PUBLISHED') {
+      await this.notify.send(await this.notify.followerIds(row.creatorId, 'nShorts'),
+        { title: `🎬 مقطع جديد من ${row.creator.username}`, body: row.title, url: `/streamer?u=${encodeURIComponent(row.creator.username)}` });
+    }
     await this.audit(req.user.sub, 'ZOM_SHORT_REVIEWED', 'ZomShort', id, { status });
-    await this.db.notification.create({ data: { userId: row.creatorId, title: 'Zom Short review updated', body: `Your clip "${row.title}" was ${status.toLowerCase()}.` } });
+    await this.notify.send([row.creatorId], { title: 'Zom Short review updated', body: `Your clip "${row.title}" was ${status.toLowerCase()}.` });
     return row;
   }
 
@@ -422,7 +455,7 @@ if (!(moderation === 'true' && canModerate)) {
       data: { conversationId: convo.id, senderId: req.user.sub, body: String(body.body).slice(0, 2000) },
       include: { sender: { select: { username: true } } }
     });
-    await this.db.notification.create({ data: { userId: body.targetUserId, title: 'New message', body: `New message from @${message.sender.username}.` } });
+    await this.notify.send([body.targetUserId], { title: 'New message', body: `New message from @${message.sender.username}.` });
     return message;
   }
 
@@ -503,6 +536,10 @@ if (!(moderation === 'true' && canModerate)) {
       },
       include: { creator: { select: { username: true } }, game: true }
     });
+    if (kind === 'STREAM_SCHEDULE' && req.user.role === 'CREATOR') {
+      await this.notify.send(await this.notify.followerIds(req.user.sub, 'nSchedule'),
+        { title: `🗓️ ${req.user.username} حدّد موعد بث`, body: item.title, url: `/streamer?u=${encodeURIComponent(req.user.username)}` });
+    }
     if (kind === 'CHALLENGE') await this.audit(req.user.sub, 'CHALLENGE_CREATED', 'FeatureItem', item.id);
     return item;
   }
@@ -562,7 +599,7 @@ if (!(moderation === 'true' && canModerate)) {
     if (!platforms.includes(body.platform)) throw new BadRequestException('Choose Twitch, Kick or YouTube');
     const streamUrl = webUrl(body.streamUrl, 'Stream URL', true)!;
     if (!body.title?.trim()) throw new BadRequestException('Stream title is required');
-    return this.db.stream.create({
+    const row = await this.db.stream.create({
       data: {
         creatorId: req.user.sub,
         title: String(body.title).slice(0, 160),
@@ -572,6 +609,8 @@ if (!(moderation === 'true' && canModerate)) {
         isLive: !!body.isLive
       }
     });
+    if (row.isLive) await this.announceLive(req.user.sub, req.user.username, row.title);
+    return row;
   }
 
   @UseGuards(AuthGuard)
@@ -583,7 +622,7 @@ if (!(moderation === 'true' && canModerate)) {
     if (stream.source === 'KICK' && typeof body.isLive === 'boolean' && !ADMIN_ROLES.includes(req.user.role)) {
       throw new BadRequestException('Kick updates this live status automatically');
     }
-    return this.db.stream.update({
+    const updated = await this.db.stream.update({
       where: { id },
       data: {
         ...(typeof body.isLive === 'boolean' ? { isLive: body.isLive } : {}),
@@ -591,6 +630,8 @@ if (!(moderation === 'true' && canModerate)) {
         ...(typeof body.gameName === 'string' ? { gameName: body.gameName.slice(0, 80) } : {})
       }
     });
+    if (updated.isLive && !stream.isLive && stream.creatorId === req.user.sub) await this.announceLive(req.user.sub, req.user.username, updated.title);
+    return updated;
   }
 
   @UseGuards(AuthGuard)
@@ -703,6 +744,7 @@ if (!(moderation === 'true' && canModerate)) {
       }});
       return profile;
     });
+    await this.notify.push([id], { title: 'Streamer account status changed', body: 'Open NEXORA to see the update.' });
     return result;
   }
 
@@ -788,10 +830,7 @@ if (!(moderation === 'true' && canModerate)) {
     if (!post) throw new NotFoundException('Community post not found');
     await this.db.communityPost.delete({ where: { id } });
     await this.audit(req.user.sub, 'COMMUNITY_POST_REMOVED', 'CommunityPost', id);
-    await this.db.notification.create({ data: {
-      userId: post.authorId, title: 'Community content moderated',
-      body: 'One of your community posts was removed by the moderation team.'
-    }});
+    await this.notify.send([post.authorId], { title: 'Community content moderated', body: 'One of your community posts was removed by the moderation team.' });
     return { removed: true };
   }
 
@@ -808,9 +847,7 @@ if (!(moderation === 'true' && canModerate)) {
     if (target === 'USERS') where.role = 'USER';
     const recipients = await this.db.user.findMany({ where, select: { id: true } });
     if (!recipients.length) return { sent: 0 };
-    const result = await this.db.notification.createMany({
-      data: recipients.map((u: {id:string}) => ({ userId: u.id, title, body: message }))
-    });
+    const result = { count: await this.notify.send(recipients.map((u: {id:string}) => u.id), { title, body: message }) };
     await this.audit(req.user.sub, 'NOTIFICATION_BROADCAST', 'Notification', target, { sent: result.count, title });
     return { sent: result.count, target };
   }

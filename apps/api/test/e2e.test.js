@@ -154,7 +154,7 @@ test('API end to end', { skip: !DB && 'set E2E_DATABASE_URL' }, async t => {
     assert.deepEqual((await event('livestream.status.updated', live, { id })).data, { received: true });
     assert.deepEqual((await event('livestream.status.updated', live, { id })).data, { duplicate: true });
     const notes = (await call('GET', '/notifications', { token: bob.accessToken })).data;
-    assert.equal(notes.filter(n => n.title === 'Streamer is live').length, 1);
+    assert.equal(notes.filter(n => n.title.endsWith('فتح بث')).length, 1);
     assert.equal((await event('channel.followed', { broadcaster, follower: { username: 'fan' } })).status, 200);
   });
 
