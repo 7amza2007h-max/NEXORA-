@@ -16,7 +16,11 @@ export const CATALOG: Record<string, [string, string]> = {
   "c",
   "shooter"
  ],
- "EA SPORTS FC 25": [
+ "EA SPORTS FC 27": [
+  "cp",
+  "sport"
+ ],
+ "EA SPORTS FC 26": [
   "cp",
   "sport"
  ],
