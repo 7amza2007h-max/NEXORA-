@@ -10,6 +10,8 @@ import { ContentStatus, type Prisma } from '@prisma/client';
 import { mkdirSync } from 'fs';
 import { randomUUID } from 'crypto';
 import { AuthGuard } from './auth.guard';
+import { RateLimitGuard } from './rate-limit.guard';
+import { photo } from './photo';
 import { PrismaService } from './prisma.service';
 import { NotifyService } from './notify.service';
 import { date, text, webUrl } from './validate';
@@ -85,6 +87,28 @@ export class PlatformController {
     });
     if (!user) throw new NotFoundException('User not found');
     return user;
+  }
+
+  /** Own display name (username) and picture. */
+  @UseGuards(RateLimitGuard, AuthGuard)
+  @Patch('me/account')
+  async updateAccount(@Req() req: any, @Body() body: any) {
+    const me = req.user.sub;
+    if (body?.username !== undefined) {
+      const username = String(body.username).trim();
+      if (!/^[a-zA-Z0-9_]{3,24}$/.test(username) || /^removed_/i.test(username)) {
+        throw new BadRequestException('Use 3 to 24 English letters, numbers or _');
+      }
+      const taken = await this.db.user.findFirst({ where: { id: { not: me }, username: { equals: username, mode: 'insensitive' } }, select: { id: true } });
+      if (taken) throw new BadRequestException('That username is taken');
+      try { await this.db.user.update({ where: { id: me }, data: { username } }); }
+      catch (e: any) { if (e?.code === 'P2002') throw new BadRequestException('That username is taken'); throw e; }
+    }
+    if (body?.avatar !== undefined) {
+      const avatarUrl = body.avatar === null ? null : photo(body.avatar);
+      await this.db.profile.upsert({ where: { userId: me }, create: { userId: me, avatarUrl }, update: { avatarUrl } });
+    }
+    return { saved: true };
   }
 
   @UseGuards(AuthGuard)

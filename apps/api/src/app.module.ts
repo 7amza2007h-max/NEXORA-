@@ -1,3 +1,4 @@
+import { OwnerController } from './owner.controller';
 import 'dotenv/config';
 import { Module, Controller, Get } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
@@ -35,7 +36,7 @@ class HealthController {
     secret: jwtSecret(),
     signOptions: { expiresIn: '7d' }
   })],
-  controllers: [HealthController, AuthController, GamesController, PlatformController, CreatorApplicationController, PublicModulesController, ModuleManagementController, AdminStaffController, KickWebhookController, TournamentController, SocialController],
+  controllers: [HealthController, AuthController, GamesController, PlatformController, CreatorApplicationController, PublicModulesController, ModuleManagementController, AdminStaffController, KickWebhookController, TournamentController, SocialController, OwnerController],
   providers: [PrismaService, AuthService, ModuleAccessGuard, ModulesCache, MailService, KickService, NotifyService]
 })
 export class AppModule {}

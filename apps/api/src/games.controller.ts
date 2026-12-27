@@ -12,6 +12,9 @@ export class GamesController implements OnModuleInit {
   async onModuleInit() {
     try {
       const have = await this.db.game.findMany({ select: { name: true, slug: true } });
+      // Games the Owner removed stay removed.
+      const removed = await this.db.auditLog.findMany({ where: { action: 'GAME_DELETED' }, select: { details: true } });
+      for (const r of removed) if (r.details) have.push({ name: r.details, slug: '' });
       const names = new Set(have.map(g => g.name.toLowerCase())), slugs = new Set(have.map(g => g.slug));
       const data = GAME_CATALOG.filter(([name, slug]) => !names.has(name.toLowerCase()) && !slugs.has(slug)).map(([name, slug]) => ({ name, slug }));
       if (data.length) await this.db.game.createMany({ data, skipDuplicates: true });

@@ -2,6 +2,7 @@
 import { useState, type FormEvent } from 'react';
 import { send, TOKEN_KEY } from './lib/api';
 import GoogleButton from './google-button';
+import AccountEditor from './account-editor';
 
 export default function SettingsPanel({ user, token, onLinkKick, onChanged, onToken }:
   { user: any; token: string; onLinkKick: () => void; onChanged: () => void; onToken: (t: string) => void }) {
@@ -29,6 +30,7 @@ export default function SettingsPanel({ user, token, onLinkKick, onChanged, onTo
   return <>
     <div className="panel-title"><div><span className="eyebrow">ACCOUNT & SECURITY</span><h2>Settings</h2><p>Review your NEXORA account and connected sign-in providers.</p></div></div>
     {message && <div className="notice" role="status">{message}</div>}
+    <AccountEditor user={user} token={token} onChanged={onChanged} />
     <div className="list-grid">
       <div className="data-card"><small>ACCOUNT</small><h3 data-no-translate>@{user.username}</h3><p data-no-translate>{user.email}</p>
         {user.emailVerifiedAt ? <span className="status">Email verified</span> :

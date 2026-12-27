@@ -7,7 +7,7 @@
     "build": "prisma generate && nest build",
     "start": "node dist/main",
     "test": "node --test test/creator.test.js test/bracket.test.js",
-    "test:e2e": "node --test --test-concurrency=1 test/e2e.test.js test/social.e2e.test.js",
+    "test:e2e": "node --test --test-concurrency=1 test/e2e.test.js test/social.e2e.test.js test/owner.e2e.test.js",
     "prisma:generate": "prisma generate",
     "prisma:push": "prisma db push",
     "prisma:studio": "prisma studio",

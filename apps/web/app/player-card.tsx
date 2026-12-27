@@ -26,7 +26,12 @@ async function drawCard(p: any, labels: { level: string; followers: string }) {
   const font = (size: number) => { g.font = `800 ${size}px Alexandria, 'IBM Plex Sans Arabic', sans-serif`; };
   font(44); g.fillText('NEXORA', 540, 150);
   g.beginPath(); g.arc(540, 390, 150, 0, Math.PI * 2); g.fillStyle = '#8b5cff'; g.fill();
-  g.fillStyle = '#fff'; font(150); g.fillText(p.username.slice(0, 1).toUpperCase(), 540, 445);
+  // Only an uploaded picture (a data: URL) is drawn; a remote one would block saving the image.
+  const picture = p.profile?.avatarUrl?.startsWith('data:') ? await new Promise<HTMLImageElement | null>(ok => {
+    const img = new Image(); img.onload = () => ok(img); img.onerror = () => ok(null); img.src = p.profile.avatarUrl;
+  }) : null;
+  if (picture) { g.save(); g.clip(); g.drawImage(picture, 390, 240, 300, 300); g.restore(); }
+  else { g.fillStyle = '#fff'; font(150); g.fillText(p.username.slice(0, 1).toUpperCase(), 540, 445); }
   font(72); g.fillText(p.username, 540, 660, 900);
   font(38); g.fillStyle = '#bdeeff'; g.fillText(`${labels.level} ${levelOf(p)}   •   ${p._count.followers} ${labels.followers}`, 540, 735, 900);
   p.userGames.slice(0, 3).forEach((x: any, i: number) => { g.fillStyle = '#c9cbf0'; g.fillText(`${x.game.name}${x.rank ? ` — ${x.rank}` : ''}`, 540, 830 + i * 58, 900); });

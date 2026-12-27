@@ -11,6 +11,8 @@ import GameGrid from './game-grid';
 import MorphWindow, { morph } from './morph-window';
 import TournamentBracket from './tournament-bracket';
 import PushSetup from './push-setup';
+import OwnerContent from './owner-content';
+import Studio from './studio';
 import BadgesAdmin from './badges-admin';
 import { BadgeRow } from './player-card';
 import { disablePush } from './lib/push';
@@ -246,7 +248,7 @@ export default function Home() {
        {active==='Communities' && <CommunitiesPanel rows={Array.isArray(data)?data:[]} token={token} form={form} update={update} onCreate={()=>action('/communities','POST',form,'Community created')} onJoin={(id:string)=>action(`/communities/${id}/join`,'POST',{},'Joined community')}/>}
       {active==='Messages' && <MessagesPanel rows={Array.isArray(data)?data:[]} form={form} update={update} searchResults={searchResults} onSearch={searchUsers} onSend={()=>action('/messages','POST',form,'Message sent')}/>}
       {active==='Notifications' && <NotificationsPanel token={token} rows={Array.isArray(data)?data:[]} onRead={(id:string)=>action(`/notifications/${id}/read`,'PATCH',{},'Notification marked read')}/>}
-       {active==='Creator Dashboard' && isCreator && <CreatorPanel data={data} form={form} update={update} onGo={setActive} onSaveStream={()=>action('/creator/streams','POST',form,'Stream link saved')} onToggleLive={(id:string,isLive:boolean)=>action(`/creator/streams/${id}`,'PATCH',{isLive},'Stream status updated')}/>}
+       {active==='Creator Dashboard' && isCreator && <CreatorPanel token={token} creator={user?.role==='CREATOR'} data={data} form={form} update={update} onGo={setActive} onSaveStream={()=>action('/creator/streams','POST',form,'Stream link saved')} onToggleLive={(id:string,isLive:boolean)=>action(`/creator/streams/${id}`,'PATCH',{isLive},'Stream status updated')}/>}
       {active==='Admin Dashboard' && isAdmin && <AdminPanel data={data} token={token} ownerMode={user?.role==='OWNER'} adminPermissions={user?.adminPermissions||[]} onReload={load} onNotice={setNotice}/>}
       {featureKinds[active] && <FeaturePanel name={active} kind={featureKinds[active]} rows={Array.isArray(data)?data:[]} games={games} form={form} update={update} loggedIn={!!user} canCreate={!!user && (
         ['Watch Party','Voice Rooms','Talent Arena','Gaming Market'].includes(active) ||
@@ -296,7 +298,7 @@ function StreamersPanel({rows,liveOnly}:any) {
   return <><PanelTitle eyebrow={liveOnly?'LIVE CREATOR CHANNELS':'CREATOR DISCOVERY'} title={liveOnly?'Live Now':'Streamers'} desc={liveOnly?'Verified streamers who are on air.':'Verified streamers. Open a page to watch and follow.'}/>
     {!rows.length&&<Empty>{liveOnly?'No approved creators have marked a stream live right now.':'No active creator profiles yet.'}</Empty>}
     <div className="list-grid">{ordered.map((r:any)=>{const live=r.streams?.find((x:any)=>x.isLive);return <a className={`data-card streamer-tile${live?' is-live':''}`} href={`/streamer?u=${encodeURIComponent(r.username)}`} key={r.id} data-no-translate>
-      <div className="avatar small-avatar">{r.username.slice(0,1).toUpperCase()}</div>
+      <div className="avatar small-avatar">{r.profile?.avatarUrl?<img className="avatar-img" src={r.profile.avatarUrl} alt=""/>:r.username.slice(0,1).toUpperCase()}</div>
       <h3>{r.creatorProfile?.displayName||r.username} <span className="verified">✓</span></h3>
       <p>@{r.username}</p>
       {live&&<p className="live-line"><b>● LIVE</b> {live.title}</p>}
@@ -359,18 +361,18 @@ function NotificationsPanel({rows,onRead,token}:any) {
     {!rows.length&&<Empty>You are all caught up. New notifications will appear here.</Empty>}
   </>;
 }
-function CreatorPanel({data,form,update,onGo,onSaveStream,onToggleLive}:any) {
+function CreatorPanel({token,creator,data,form,update,onGo,onSaveStream,onToggleLive}:any) {
   const perms = (data?.permissions||[]).filter((p:any)=>!p.revokedAt).map((p:any)=>p.permission);
   return <><PanelTitle eyebrow="CREATOR WORKSPACE" title="Creator Dashboard" desc="Manage creator presence, streaming links, clips and delegated abilities."/>
-    <div className="stats-grid"><Stat label="Followers" value={data?.followerCount??0}/><Stat label="My clips" value={data?.shortCount??0}/><Stat label="My tournaments" value={data?.tournamentCount??0}/></div>
+    {creator&&<Studio token={token}/>}
     <div className="form-card"><h3>My stream link</h3><p className="muted">Add a public HTTPS link to your Twitch, Kick or YouTube channel. Kick channels update their live status automatically after you link Kick; other platforms are switched manually.</p><div className="form-grid"><label>Platform<select value={form.platform||'Twitch'} onChange={e=>update('platform',e.target.value)}><option>Twitch</option><option>Kick</option><option>YouTube</option></select></label><label>Stream title<input value={form.title||''} onChange={e=>update('title',e.target.value)} placeholder="Playing ranked tonight"/></label><label>Game<input value={form.gameName||''} onChange={e=>update('gameName',e.target.value)} placeholder="Valorant"/></label><label>Channel URL<input value={form.streamUrl||''} onChange={e=>update('streamUrl',e.target.value)} placeholder="https://..."/></label></div><button className="primary" onClick={onSaveStream}>Save stream link</button>
       {(data?.streams||[]).map((st:any)=><div className="review-row" key={st.id}><div><b>{st.platform} · {st.title}</b><small>{st.gameName||'Gaming'} · {st.isLive?'Marked live':'Offline'}</small><a href={st.streamUrl} target="_blank">Open channel ↗</a></div>{st.source==='KICK'?<span className="status">Automatic from Kick</span>:<button className="ghost compact" onClick={()=>onToggleLive(st.id,!st.isLive)}>{st.isLive?'Set offline':'Mark live'}</button>}</div>)}
     </div>
     <div className="form-card"><h3>Creator permissions</h3><div className="permission-tags">{perms.length?perms.map((p:string)=><span className="status" key={p}>{p}</span>):<small className="muted">No additional permissions have been granted yet.</small>}</div><p className="muted">Tournament creation appears here only when the Owner grants create_tournament.</p><button className="primary" onClick={()=>onGo('Zom Short')}>Manage Zom Short</button>{perms.includes('create_tournament')&&<button className="ghost" onClick={()=>onGo('Tournaments')}>Create tournament</button>}<button className="ghost" onClick={()=>onGo('Tournaments')}>Open tournaments</button></div>
-    <div className="admin-section"><h3>My recent clips</h3>{(data?.ownShorts||[]).map((x:any)=><div className="review-row" key={x.id}><b>{x.title}</b><span className="status">{x.status}</span></div>)}{!data?.ownShorts?.length&&<Empty>No clips submitted yet.</Empty>}</div>
     <div className="admin-section"><h3>My tournaments</h3>{(data?.ownTournaments||[]).map((x:any)=><div className="review-row" key={x.id}><b>{x.title}</b><span>{x.game?.name}</span><span className="status">{x.status}</span></div>)}{!data?.ownTournaments?.length&&<Empty>No tournaments created yet.</Empty>}</div>
   </>;
 }
+
 function AdminPanel({data,token,ownerMode,adminPermissions,onReload,onNotice}:any) {
   const [role,setRole]=useState('USER');
   const [permission,setPermission]=useState('create_tournament');
@@ -421,6 +423,7 @@ function AdminPanel({data,token,ownerMode,adminPermissions,onReload,onNotice}:an
   return <>
     <PanelTitle eyebrow="OWNER & ADMIN CONTROL" title={ownerMode?'Owner Control Center':'Admin Dashboard'} desc="Control the platform, creators, sections, permissions and moderation. Server-side authorization is enforced for sensitive actions."/>
     <div className="stats-grid">{Object.entries(data?.[0]||{}).map(([k,v])=><Stat label={k.replace(/[A-Z]/g,' $&')} value={v as any} key={k}/>)}</div>
+    {ownerMode&&<OwnerContent token={token} onChanged={onReload}/>}
 
     {ownerMode&&<div className="admin-section">
       <h3>Section Manager · إدارة أقسام المنصة</h3>
