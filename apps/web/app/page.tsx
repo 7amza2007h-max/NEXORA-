@@ -238,7 +238,7 @@ export default function Home() {
 
       {active==='Home' && <HomeView user={user} games={games} onOpen={setActive}/>}
        {active==='My Profile' && <ProfilePanel user={user} data={data} games={games} gameForm={gameForm} setGameForm={setGameForm} form={form} update={update} onSave={()=>action('/me/profile','PATCH',form,'Profile updated')} onAddGame={()=>action('/me/games','POST',gameForm,'Game profile saved')} onApplyCreator={()=>{window.location.href='/creator'}}/>}
-      {active==='Games Library' && <GameGrid games={games} onOpen={setActive}/>}
+      {active==='Games Library' && <GameGrid games={games} onOpen={setActive} browse/>}
       {(active==='Streamers'||active==='Live Now') && <StreamersPanel rows={Array.isArray(data)?data:[]} liveOnly={active==='Live Now'} />}
       {active==='Find Squad' && <SquadPanel rows={Array.isArray(data)?data:[]} games={games} form={form} update={update} onCreate={()=>action('/squad-posts','POST',form,'Squad post created')}/>}
       {active==='Zom Short' && <ShortsPanel rows={Array.isArray(data)?data:[]} canUpload={canUploadShort} games={games} form={form} update={update} file={uploadFile} setFile={setUploadFile} onSubmit={uploadAndCreateShort} onLike={(id:string)=>action(`/zom-shorts/${id}/like`,'POST',undefined,'Like updated')}/>}

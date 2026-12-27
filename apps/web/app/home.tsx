@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import Hero3D from './hero3d';
+import { byPopularity } from './lib/catalog';
 import GameGrid from './game-grid';
 import { peek, request } from './lib/api';
 
@@ -44,7 +45,7 @@ export default function Home({ user, games, onOpen }: { user: any; games: any[];
 
     {!!games.length && <section className="band">
       <header><h2>Pick your game</h2><button className="link-button" onClick={() => onOpen('Games Library')}>All games</button></header>
-      <GameGrid games={games.slice(0, 8)} onOpen={onOpen} />
+      <GameGrid games={[...games].sort(byPopularity).slice(0, 8)} onOpen={onOpen} />
     </section>}
 
     <section className="band">

@@ -84,6 +84,7 @@ const enToAr: Record<string, string> = {
   'My player card': 'بطاقتي',
   'Verified streamers who are on air.': 'الستريمرز الموثّقون اللي على الهوا.',
   'Verified streamers. Open a page to watch and follow.': 'الستريمرز الموثّقون. افتح صفحة أي واحد للمشاهدة والمتابعة.',
+  'Username (English letters, numbers or _ only)': 'اسم المستخدم (أحرف إنجليزية أو أرقام أو _ بدون فراغات)',
   'Guest mode': 'وضع الزائر',
   'THE NEXT LEVEL STARTS HERE': 'مستواك القادم يبدأ هنا',
   'Play together.': 'العبوا معاً.',

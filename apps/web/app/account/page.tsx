@@ -92,7 +92,7 @@ export default function AccountPage() {
       </div>
       <div className="muted" style={{textAlign:'center',fontSize:11,margin:'8px 0'}}>or use email</div>
       <form onSubmit={submit}>
-        {mode==='register'&&<label>Username<input required minLength={3} maxLength={24} value={username} onChange={e=>setUsername(e.target.value)} placeholder="Your gamer tag"/></label>}
+        {mode==='register'&&<label>Username (English letters, numbers or _ only)<input required minLength={3} maxLength={24} pattern="[a-zA-Z0-9_]+" title="English letters, numbers or _ only" value={username} onChange={e=>setUsername(e.target.value)} placeholder="Your gamer tag"/></label>}
         <label>Email<input required type="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="you@example.com"/></label>
         <label>Password<input required minLength={8} type="password" value={password} onChange={e=>setPassword(e.target.value)} placeholder="At least 8 characters"/></label>
         {mode==='login'&&<button type="button" className="link-button" disabled={busy} onClick={forgot}>Forgot password?</button>}
