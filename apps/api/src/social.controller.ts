@@ -159,8 +159,7 @@ export class SocialController {
 
   @UseGuards(AuthGuard) @Post('push/test')
   async testPush(@Req() req: any) {
-    await this.notify.push([req.user.sub], { title: 'NEXORA', body: 'Notifications are working / الإشعارات شغالة' });
-    return { sent: true };
+    return this.notify.push([req.user.sub], { title: 'NEXORA', body: 'Notifications are working / الإشعارات شغالة' });
   }
 
   @UseGuards(AuthGuard) @Get('admin/badges')

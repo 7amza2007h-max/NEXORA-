@@ -13,6 +13,7 @@ export default function PushSetup({ token }: { token: string }) {
   const [key, setKey] = useState('');
   const [tournaments, setTournaments] = useState(true);
   const [note, setNote] = useState('');
+  const [result, setResult] = useState('');
 
   useEffect(() => {
     (async () => {
@@ -44,6 +45,16 @@ export default function PushSetup({ token }: { token: string }) {
     await send('/push/subscribe', token, 'POST', { ...sub.toJSON(), topicTournaments: next }).catch(() => setTournaments(!next));
   }
 
+  async function test() {
+    setNote(''); setResult('');
+    try {
+      const r = await send('/push/test', token);
+      if (r.delivered) setResult(t('Sent. It should appear within a few seconds.', 'انبعت. لازم يوصلك خلال ثواني.'));
+      else if (!r.devices) setNote(r.error || t('This device is not registered. Turn notifications off and on again.', 'هذا الجهاز مش مسجّل. أوقف الإشعارات وفعّلها من جديد.'));
+      else setNote(`${t('The notification service refused it:', 'خدمة الإشعارات رفضته:')} ${r.error || ''}`);
+    } catch (e: any) { setNote(e.message); }
+  }
+
   if (state === 'loading') return null;
   return <div className="form-card push-setup" data-no-translate dir={dir}>
     <h3>{t('NEXORA on your phone', 'NEXORA على تلفونك')}</h3>
@@ -64,10 +75,11 @@ export default function PushSetup({ token }: { token: string }) {
     {state === 'on' && <>
       <Switch on={tournaments} onChange={toggleTournaments} label={t('New tournaments', 'البطولات الجديدة')} />
       <div className="inline-actions">
-        <button className="ghost compact" onClick={() => send('/push/test', token)}>{t('Send a test', 'جرّب إشعار')}</button>
+        <button className="ghost compact" onClick={test}>{t('Send a test', 'جرّب إشعار')}</button>
         <button className="ghost compact" onClick={async () => { await disablePush(token); setState('off'); }}>{t('Turn off on this device', 'أوقفها على هذا الجهاز')}</button>
       </div>
     </>}
+    {result && <p role="status" className="muted">{result}</p>}
     {note && <p role="alert" className="form-error">{note}</p>}
   </div>;
 }
